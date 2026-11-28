@@ -10,10 +10,48 @@ export type TipoRelatorioExecutivo =
   | 'completo'
   | 'resumo'
   | 'inscricoes'
+  | 'quorum_ministerial'
   | 'presenca'
   | 'alimentacao'
   | 'hospedagem'
   | 'financeiro';
+
+export interface ItemQuorumMinisterial {
+  categoria: string;
+  inscritos_diretos: number;
+  redistribuidos_apoio: number;
+  total_consolidado: number;
+  confirmados: number;
+  presentes_plenaria: number;
+}
+
+export interface QuorumMinisterialData {
+  total_geral: number;
+  destaques: {
+    pastores_presidentes: {
+      diretos: number;
+      redistribuidos_apoio: number;
+      total: number;
+      confirmados: number;
+      presentes: number;
+    };
+    pastores_auxiliares: {
+      diretos: number;
+      redistribuidos_apoio: number;
+      total: number;
+      confirmados: number;
+      presentes: number;
+    };
+    subtotal_ministerial: {
+      diretos: number;
+      redistribuidos_apoio: number;
+      total: number;
+      confirmados: number;
+      presentes: number;
+    };
+  };
+  tabela: ItemQuorumMinisterial[];
+}
 
 export interface DashboardExecutivoData {
   evento_id: string;
@@ -53,6 +91,7 @@ export interface DashboardExecutivoData {
     presentes: number;
     frequencia_media: number | null;
   }>;
+  quorum_ministerial?: QuorumMinisterialData;
   por_supervisao: Array<{
     id: string;
     nome: string;
@@ -439,6 +478,133 @@ function renderizarInscricoes(doc: jsPDF, data: DashboardExecutivoData, startY: 
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// SEÇÃO: RELATÓRIO EXECUTIVO DE QUÓRUM MINISTERIAL (CARGO EFETIVO REAL)
+// ═══════════════════════════════════════════════════════════════════════════════
+function renderizarQuorumMinisterial(doc: jsPDF, data: DashboardExecutivoData, startY: number): number {
+  const qData = data.quorum_ministerial;
+  let y = desenharTituloSecao(
+    doc,
+    startY,
+    'QUÓRUM MINISTERIAL & CLASSIFICAÇÃO EFETIVA DE CARGOS',
+    'Classificação oficial dos participantes por cargo efetivo real, com redistribuição auditada da Equipe de Apoio.'
+  );
+
+  // Se houver dados de destaque no topo:
+  if (qData?.destaques) {
+    const d = qData.destaques;
+    const cardsDestaque: KpiItem[] = [
+      {
+        label: 'Pastores Presidentes',
+        value: fmtNum(d.pastores_presidentes.total),
+        sub: `${fmtNum(d.pastores_presidentes.diretos)} diretos + ${fmtNum(d.pastores_presidentes.redistribuidos_apoio)} apoio`,
+        highlight: true,
+      },
+      {
+        label: 'Pastores Auxiliares',
+        value: fmtNum(d.pastores_auxiliares.total),
+        sub: `${fmtNum(d.pastores_auxiliares.diretos)} diretos + ${fmtNum(d.pastores_auxiliares.redistribuidos_apoio)} apoio`,
+      },
+      {
+        label: 'Subtotal Ministerial',
+        value: fmtNum(d.subtotal_ministerial.total),
+        sub: 'Presidentes + Auxiliares',
+        highlight: true,
+      },
+      {
+        label: 'Presença Efetiva',
+        value: fmtNum(d.subtotal_ministerial.presentes),
+        sub: `${d.subtotal_ministerial.total > 0 ? ((d.subtotal_ministerial.presentes / d.subtotal_ministerial.total) * 100).toFixed(1) : 0}% em plenária`,
+      },
+      {
+        label: 'Total Geral do Evento',
+        value: fmtNum(qData.total_geral),
+        sub: 'Base Homologada Oficial',
+      },
+    ];
+
+    y = desenharKpiGrid(doc, y, cardsDestaque);
+  }
+
+  // Tabela Analítica de Quórum
+  const itens = qData?.tabela ?? [];
+  const totalDiretos = itens.reduce((s, r) => s + r.inscritos_diretos, 0);
+  const totalApoio = itens.reduce((s, r) => s + r.redistribuidos_apoio, 0);
+  const totalGeral = itens.reduce((s, r) => s + r.total_consolidado, 0);
+  const totalPresentes = itens.reduce((s, r) => s + r.presentes_plenaria, 0);
+
+  const bodyQuorum = itens.map(item => {
+    const percTotal = totalGeral > 0 ? ((item.total_consolidado / totalGeral) * 100).toFixed(1) + '%' : '0%';
+    const percPresenca = item.total_consolidado > 0 ? ((item.presentes_plenaria / item.total_consolidado) * 100).toFixed(1) + '%' : '0%';
+    return [
+      item.categoria,
+      fmtNum(item.inscritos_diretos),
+      item.redistribuidos_apoio > 0 ? `+${fmtNum(item.redistribuidos_apoio)}` : '—',
+      fmtNum(item.total_consolidado),
+      percTotal,
+      fmtNum(item.presentes_plenaria),
+      percPresenca,
+    ];
+  });
+
+  // Linha totalizadora
+  bodyQuorum.push([
+    'TOTAL GERAL CONSOLIDADO',
+    fmtNum(totalDiretos),
+    fmtNum(totalApoio),
+    fmtNum(totalGeral),
+    '100.0%',
+    fmtNum(totalPresentes),
+    totalGeral > 0 ? ((totalPresentes / totalGeral) * 100).toFixed(1) + '%' : '0%',
+  ]);
+
+  autoTable(doc, {
+    startY: y,
+    head: [[
+      'Categoria Efetiva',
+      'Insc. Diretas',
+      'Redistrib. Apoio',
+      'Total Efetivo',
+      '% Quórum',
+      'Presença Plen.',
+      '% Presença',
+    ]],
+    body: bodyQuorum,
+    theme: 'striped',
+    styles: { fontSize: 7, cellPadding: 1.8, textColor: SLATE_DARK },
+    headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: BG_ALT },
+    columnStyles: {
+      0: { cellWidth: 58, fontStyle: 'bold' },
+      1: { cellWidth: 20, halign: 'right' },
+      2: { cellWidth: 24, halign: 'right' },
+      3: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+      4: { cellWidth: 18, halign: 'right' },
+      5: { cellWidth: 22, halign: 'right' },
+      6: { cellWidth: 18, halign: 'right' },
+    },
+    didParseCell: (dataCell) => {
+      if (dataCell.row.index === bodyQuorum.length - 1) {
+        dataCell.cell.styles.fontStyle = 'bold';
+        dataCell.cell.styles.fillColor = [224, 231, 255];
+        dataCell.cell.styles.textColor = NAVY_COLOR;
+      }
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  const lastTable = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable;
+  y = lastTable.finalY + 3;
+
+  y = desenharNotaMetodologica(
+    doc,
+    y,
+    '* Critério de Auditoria Ministerial: Este relatório apura o cargo ministerial efetivo dos participantes cruzando a base de inscrições homologadas com o cadastro oficial de ministros (ID, matrícula e CPF validado) e vínculos conjugais auditados. Os integrantes da Equipe de Apoio foram integralmente redistribuídos entre seus cargos legítimos ou mantidos em categoria operacional própria, garantindo que o universo consolidado permaneça rigorosamente inalterado.'
+  );
+
+  return y + 3;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // SEÇÃO: PRESENÇA, FREQUÊNCIA & SESSÕES DE PLENÁRIA
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderizarPresencaPlenarias(doc: jsPDF, data: DashboardExecutivoData, startY: number): number {
@@ -764,6 +930,7 @@ export async function gerarRelatorioExecutivoPDF(
     completo: 'Relatório Executivo Oficial Consolidado',
     resumo: 'Relatório Executivo — Síntese e Indicadores Gerais',
     inscricoes: 'Relatório Temático — Inscrições e Categorias Ministeriais',
+    quorum_ministerial: 'Relatório Executivo de Quórum Ministerial',
     presenca: 'Relatório Temático — Participação e Frequência em Plenárias',
     alimentacao: 'Relatório Temático — Controle de Alimentação e Refeitório',
     hospedagem: 'Relatório Temático — Hospedagem e Pavilhões de Alojamento',
@@ -820,6 +987,8 @@ export async function gerarRelatorioExecutivoPDF(
     y = renderizarInscricoes(doc, data, y);
   } else if (tipo === 'inscricoes') {
     y = renderizarInscricoes(doc, data, y);
+  } else if (tipo === 'quorum_ministerial') {
+    y = renderizarQuorumMinisterial(doc, data, y);
   } else if (tipo === 'presenca') {
     y = renderizarPresencaPlenarias(doc, data, y);
   } else if (tipo === 'alimentacao') {

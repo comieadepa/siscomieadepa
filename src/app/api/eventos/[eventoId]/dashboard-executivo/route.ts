@@ -79,6 +79,7 @@ export async function GET(
     semCpfRes,
     semCatRes,
     tiposRes,
+    membersRes,
   ] = await Promise.all([
     supabase
       .from('eventos')
@@ -166,6 +167,24 @@ export async function GET(
       .from('evento_tipos_inscricao')
       .select('nome, inclui_alimentacao')
       .eq('evento_id', eventoId),
+
+    fetchAll<{
+      id: string;
+      name: string | null;
+      cpf: string | null;
+      matricula: string | number | null;
+      role: string | null;
+      cargo_ministerial: string | null;
+      posicao_no_campo: string | null;
+      jubilado: boolean | string | null;
+      cpf_conjuge: string | null;
+      nome_conjuge: string | null;
+    }>((f, t) =>
+      supabase
+        .from('members')
+        .select('id, name, cpf, matricula, role, cargo_ministerial, posicao_no_campo, jubilado, cpf_conjuge, nome_conjuge')
+        .range(f, t) as unknown as PromiseLike<{ data: any[] | null; error: unknown }>
+    ),
   ]);
 
   if (!eventoRes.data) {
@@ -184,6 +203,38 @@ export async function GET(
   const campos           = (camposRes.data    ?? []) as unknown as CampoRow[];
   const alojamentos      = (alojRes.data      ?? []) as unknown as AlojRow[];
   const tiposInscricao   = (tiposRes.data     ?? []) as Array<{ nome: string; inclui_alimentacao: boolean }>;
+  const members          = (membersRes        ?? []) as Array<{
+    id: string;
+    name: string | null;
+    cpf: string | null;
+    matricula: string | number | null;
+    role: string | null;
+    cargo_ministerial: string | null;
+    posicao_no_campo: string | null;
+    jubilado: boolean | string | null;
+    cpf_conjuge: string | null;
+    nome_conjuge: string | null;
+  }>;
+
+  // ── Lookup de Ministros e Cônjuges para Quórum Ministerial ────────────
+  const memberById = new Map<string, typeof members[0]>();
+  const memberByCpf = new Map<string, typeof members[0]>();
+  const memberByMatricula = new Map<string, typeof members[0]>();
+  const conjugeByCpf = new Map<string, typeof members[0]>();
+  const conjugeByNome = new Map<string, typeof members[0]>();
+
+  for (const m of members) {
+    if (m.id) memberById.set(m.id, m);
+    if (m.cpf) memberByCpf.set(m.cpf.replace(/\D/g, ''), m);
+    if (m.matricula) memberByMatricula.set(String(m.matricula).trim(), m);
+    if (m.cpf_conjuge) {
+      const cL = m.cpf_conjuge.replace(/\D/g, '');
+      if (cL.length === 11) conjugeByCpf.set(cL, m);
+    }
+    if (m.nome_conjuge && m.nome_conjuge.trim().length > 5) {
+      conjugeByNome.set(m.nome_conjuge.trim().toUpperCase(), m);
+    }
+  }
 
   // ── Config do evento ──────────────────────────────────────────────────
   const cfg = (evento.configuracoes_ago ?? {}) as Record<string, unknown>;
@@ -348,6 +399,155 @@ export async function GET(
         ? Math.round((v.somaFreq / v.inscritos) * 100) / 100 : null,
     }))
     .sort((a, b) => b.inscritos - a.inscritos);
+
+  // ── QUÓRUM MINISTERIAL (Redistribuição analítica pelo cargo efetivo real) ─────
+  // Classifica os participantes pelo cargo efetivo, redistribuindo integrantes
+  // da Equipe de Apoio para seus cargos ministeriais legítimos, sem inflar o total geral.
+  const quorumMap = new Map<string, {
+    categoria: string;
+    inscritos_diretos: number;
+    redistribuidos_apoio: number;
+    total_consolidado: number;
+    confirmados: number;
+    presentes_plenaria: number;
+  }>();
+
+  function getQuorumRecord(catNome: string) {
+    if (!quorumMap.has(catNome)) {
+      quorumMap.set(catNome, {
+        categoria: catNome,
+        inscritos_diretos: 0,
+        redistribuidos_apoio: 0,
+        total_consolidado: 0,
+        confirmados: 0,
+        presentes_plenaria: 0,
+      });
+    }
+    return quorumMap.get(catNome)!;
+  }
+
+  for (const i of inscricoesValidas) {
+    const tipoOrig = (i.tipo_inscricao || '(sem categoria)').trim().toUpperCase();
+    const isCredenciado = !!(i.checkin_realizado || checkinParticipantesSet.has(i.id));
+    const presencas = presencaMap.get(i.id)?.size ?? 0;
+    const isPresente = presencas > 0;
+
+    if (tipoOrig === 'EQUIPE DE APOIO') {
+      const snap = i.ministro_snapshot as Record<string, any> | null;
+      const cpfLimpo = (i.cpf || '').replace(/\D/g, '');
+      const nomeLimpo = (i.nome_inscrito || '').trim().toUpperCase();
+
+      let m: typeof members[0] | undefined = undefined;
+      if (snap?.ministro_id) m = memberById.get(snap.ministro_id);
+      if (!m && snap?.matricula) m = memberByMatricula.get(String(snap.matricula).trim());
+      if (!m && cpfLimpo) m = memberByCpf.get(cpfLimpo);
+
+      let catEfetiva = 'APOIO OPERACIONAL (NÃO MINISTERIAL)';
+
+      if (snap) {
+        if (snap.is_pastor_jubilado || (m && (m.jubilado === true || m.jubilado === 'true'))) {
+          catEfetiva = 'PASTOR JUBILADO';
+        } else if (snap.is_pastor_presidente || (m && (m.posicao_no_campo || '').toUpperCase().includes('PRESIDENTE'))) {
+          catEfetiva = 'PASTOR PRESIDENTE';
+        } else if (snap.is_pastor_auxiliar || (m && (m.posicao_no_campo || '').toUpperCase().includes('AUXILIAR'))) {
+          catEfetiva = 'PASTOR AUXILIAR';
+        } else if (snap.cargo?.toUpperCase().includes('PRESIDENTE')) {
+          catEfetiva = 'PASTOR PRESIDENTE';
+        } else if (snap.cargo?.toUpperCase().includes('PASTOR') || (m && (m.cargo_ministerial || '').toUpperCase().includes('PASTOR'))) {
+          if (m && (m.posicao_no_campo || '').toUpperCase().includes('PRESIDENTE')) {
+            catEfetiva = 'PASTOR PRESIDENTE';
+          } else {
+            catEfetiva = 'PASTOR AUXILIAR';
+          }
+        } else if (snap.cargo?.toUpperCase().includes('EVANGELISTA') || (m && (m.cargo_ministerial || '').toUpperCase().includes('EVANGELISTA'))) {
+          catEfetiva = 'EVANGELISTA';
+        }
+      } else if (m) {
+        const cm = (m.cargo_ministerial || '').toUpperCase();
+        const pos = (m.posicao_no_campo || '').toUpperCase();
+        if (m.jubilado === true || m.jubilado === 'true') {
+          catEfetiva = 'PASTOR JUBILADO';
+        } else if (pos.includes('PRESIDENTE') || cm.includes('PRESIDENTE')) {
+          catEfetiva = 'PASTOR PRESIDENTE';
+        } else if (pos.includes('AUXILIAR') || cm.includes('AUXILIAR') || cm.includes('PASTOR')) {
+          catEfetiva = 'PASTOR AUXILIAR';
+        } else if (cm.includes('EVANGELISTA')) {
+          catEfetiva = 'EVANGELISTA';
+        }
+      } else {
+        let mEsposo = conjugeByCpf.get(cpfLimpo);
+        if (!mEsposo && nomeLimpo) mEsposo = conjugeByNome.get(nomeLimpo);
+        if (mEsposo) {
+          const pos = (mEsposo.posicao_no_campo || '').toUpperCase();
+          const jub = mEsposo.jubilado === true || mEsposo.jubilado === 'true';
+          if (jub) catEfetiva = 'ESPOSA DE PASTOR JUBILADO';
+          else if (pos.includes('PRESIDENTE')) catEfetiva = 'ESPOSA DE PASTOR PRESIDENTE';
+          else catEfetiva = 'ESPOSA DE PASTOR AUXILIAR';
+        }
+      }
+
+      const rec = getQuorumRecord(catEfetiva);
+      rec.redistribuidos_apoio++;
+      rec.total_consolidado++;
+      if (isCredenciado) rec.confirmados++;
+      if (isPresente) rec.presentes_plenaria++;
+    } else {
+      const rec = getQuorumRecord(tipoOrig);
+      rec.inscritos_diretos++;
+      rec.total_consolidado++;
+      if (isCredenciado) rec.confirmados++;
+      if (isPresente) rec.presentes_plenaria++;
+    }
+  }
+
+  const quorum_ministerial_itens = Array.from(quorumMap.values()).sort(
+    (a, b) => b.total_consolidado - a.total_consolidado
+  );
+
+  const ppRec = quorumMap.get('PASTOR PRESIDENTE') || {
+    categoria: 'PASTOR PRESIDENTE',
+    inscritos_diretos: 0,
+    redistribuidos_apoio: 0,
+    total_consolidado: 0,
+    confirmados: 0,
+    presentes_plenaria: 0,
+  };
+  const paRec = quorumMap.get('PASTOR AUXILIAR') || {
+    categoria: 'PASTOR AUXILIAR',
+    inscritos_diretos: 0,
+    redistribuidos_apoio: 0,
+    total_consolidado: 0,
+    confirmados: 0,
+    presentes_plenaria: 0,
+  };
+
+  const quorum_ministerial = {
+    total_geral: inscricoesValidas.length,
+    destaques: {
+      pastores_presidentes: {
+        diretos: ppRec.inscritos_diretos,
+        redistribuidos_apoio: ppRec.redistribuidos_apoio,
+        total: ppRec.total_consolidado,
+        confirmados: ppRec.confirmados,
+        presentes: ppRec.presentes_plenaria,
+      },
+      pastores_auxiliares: {
+        diretos: paRec.inscritos_diretos,
+        redistribuidos_apoio: paRec.redistribuidos_apoio,
+        total: paRec.total_consolidado,
+        confirmados: paRec.confirmados,
+        presentes: paRec.presentes_plenaria,
+      },
+      subtotal_ministerial: {
+        diretos: ppRec.inscritos_diretos + paRec.inscritos_diretos,
+        redistribuidos_apoio: ppRec.redistribuidos_apoio + paRec.redistribuidos_apoio,
+        total: ppRec.total_consolidado + paRec.total_consolidado,
+        confirmados: ppRec.confirmados + paRec.confirmados,
+        presentes: ppRec.presentes_plenaria + paRec.presentes_plenaria,
+      },
+    },
+    tabela: quorum_ministerial_itens,
+  };
 
   // ── POR SUPERVISÃO ───────────────────────────────────────────────────
   const supStatMap = new Map<string, { nome: string; inscritos: number; credenciados: number; presentes: number; somaFreq: number }>();
@@ -672,5 +872,6 @@ export async function GET(
     advertencias_elegiveis,
     campo_missionario,
     relatorio_alimentacao,
+    quorum_ministerial,
   });
 }

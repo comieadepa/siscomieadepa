@@ -53,6 +53,13 @@ const OPCOES_RELATORIO: Array<{
     icon: Users,
   },
   {
+    id: 'quorum_ministerial',
+    titulo: 'Relatório Executivo de Quórum Ministerial',
+    descricao: 'Classificação oficial por cargo efetivo real com redistribuição auditada da Equipe de Apoio para deliberações.',
+    icon: Users,
+    destaque: true,
+  },
+  {
     id: 'presenca',
     titulo: 'Presença & Sessões de Plenária',
     descricao: 'Frequência detalhada por dia de plenária e representatividade por supervisão regional.',
