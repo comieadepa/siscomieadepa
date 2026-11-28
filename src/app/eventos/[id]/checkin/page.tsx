@@ -6,7 +6,6 @@ import { createClient } from '@/lib/supabase-client';
 import { clearEquipeSession, getEquipeSession, setEquipeSession } from '@/lib/equipe-session';
 import type { EquipeSession } from '@/lib/equipe-session';
 import { authenticatedFetch } from '@/lib/api-client';
-import { getCpfSearchVariants } from '@/lib/cpf';
 import {
   Menu,
   X,
@@ -1558,31 +1557,34 @@ export default function CheckinMobilePage() {
     debounceRef.current = setTimeout(async () => {
       setBuscandoManual(true);
       try {
-        const q = qRaw;
-                const filtros = [
-          `nome_inscrito.ilike.%${q}%`,
-          `email.ilike.%${q}%`,
-        ];
-        const cpfVariants = getCpfSearchVariants(q);
-        for (const v of cpfVariants) {
-          if (v.replace(/\D/g, '').length >= MIN_BUSCA_MANUAL || v.length >= MIN_BUSCA_MANUAL) {
-            filtros.push('cpf.ilike.%' + v + '%');
-          }
+        const params = new URLSearchParams({
+          q: qRaw,
+          modo: modoCheckin,
+        });
+        if (equipeSessao?.equipeId) {
+          params.set('equipe_id', equipeSessao.equipeId);
         }
-        const { data } = await supabase
-          .from('evento_inscricoes')
-          .select('id,evento_id,nome_inscrito,cpf,supervisao_id,campo_id,status_pagamento,checkin_realizado,checkin_at,qr_code,tipo_inscricao,valor_final,valor_pago,foto_url,alimentacao,hospedagem')
-          .eq('evento_id', id)
-          .or(filtros.join(','))
-          .order('nome_inscrito')
-          .limit(20);
-        setResultadosManual((data ?? []) as Inscricao[]);
+        const headers: Record<string, string> = {};
+        if (equipeSessao?.equipeId) {
+          headers['x-evento-equipe-id'] = equipeSessao.equipeId;
+        }
+
+        const res = await fetch(`/api/eventos/${id}/checkin/busca-manual?${params}`, { headers });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.ok && Array.isArray(json.inscricoes)) {
+          setResultadosManual(json.inscricoes as Inscricao[]);
+        } else {
+          setResultadosManual([]);
+        }
+      } catch (err) {
+        console.warn('Erro ao buscar participante manualmente:', err);
+        setResultadosManual([]);
       } finally {
         setBuscandoManual(false);
       }
     }, DEBOUNCE_MANUAL_MS);
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-  }, [buscaManual, id, supabase]);
+  }, [buscaManual, id, modoCheckin, equipeSessao]);
 
   const nomeSup   = (sid: string | null) => supervisoes.find(s => s.id === sid)?.nome ?? '-';
   const nomeCampo = (cid: string | null) => campos.find(c => c.id === cid)?.nome ?? '-';
