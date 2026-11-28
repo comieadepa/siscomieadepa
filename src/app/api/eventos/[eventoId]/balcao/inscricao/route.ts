@@ -647,7 +647,7 @@ export async function POST(
         if (campoIdSnapshot) {
           const { data } = await supabase
             .from('campos')
-            .select('id,nome,is_campo_missionario,custom_fields')
+            .select('id,nome,is_campo_missionario')
             .eq('id', campoIdSnapshot)
             .maybeSingle();
           campoData = data;
@@ -656,7 +656,7 @@ export async function POST(
           if (supervisaoIdSnapshot) {
             const { data: exatoSup } = await supabase
               .from('campos')
-              .select('id,nome,is_campo_missionario,custom_fields')
+              .select('id,nome,is_campo_missionario')
               .eq('supervisao_id', supervisaoIdSnapshot)
               .ilike('nome', campoNomeViaCf.trim())
               .limit(1);
@@ -666,7 +666,7 @@ export async function POST(
               // Correspondência inequívoca por prefixo na mesma supervisão (apenas se houver exatamente 1 campo correspondente)
               const { data: prefixoSup } = await supabase
                 .from('campos')
-                .select('id,nome,is_campo_missionario,custom_fields')
+                .select('id,nome,is_campo_missionario')
                 .eq('supervisao_id', supervisaoIdSnapshot)
                 .ilike('nome', campoNomeViaCf.trim() + '%')
                 .limit(2);
@@ -679,7 +679,7 @@ export async function POST(
           if (!campoData && !supervisaoIdSnapshot) {
             const { data } = await supabase
               .from('campos')
-              .select('id,nome,is_campo_missionario,custom_fields')
+              .select('id,nome,is_campo_missionario')
               .ilike('nome', campoNomeViaCf.trim())
               .maybeSingle();
             campoData = data;
