@@ -320,9 +320,15 @@ export async function GET(
     };
   });
 
-  // ── POR CATEGORIA ────────────────────────────────────────────────────
+  // ── BASE DE INSCRIÇÕES EFETIVADAS/HOMOLOGADAS (PAGOS + ISENTOS REGULAMENTARES) ─
+  // Exclui pendentes, abandonadas, canceladas e tentativas duplicadas não pagas.
+  const inscricoesValidas = inscricoes.filter(
+    i => i.status_pagamento === 'pago' || i.status_pagamento === 'isento'
+  );
+
+  // ── POR CATEGORIA (Estatística oficial ministerial sobre a base efetivada) ────
   const catMap = new Map<string, { inscritos: number; credenciados: number; presentes: number; somaFreq: number }>();
-  for (const i of inscricoes) {
+  for (const i of inscricoesValidas) {
     const cat = (i.tipo_inscricao as string) ?? '(sem categoria)';
     if (!catMap.has(cat)) catMap.set(cat, { inscritos: 0, credenciados: 0, presentes: 0, somaFreq: 0 });
     const c = catMap.get(cat)!;
@@ -617,15 +623,19 @@ export async function GET(
     })
     .sort((a, b) => a.percentual - b.percentual);
 
-  // ── CAMPO MISSIONÁRIO ────────────────────────────────────────────────
+  // ── CAMPO MISSIONÁRIO (Base exclusiva de inscrições efetivadas) ───────────────
   let totalCampoMiss = 0, totalEconomia = 0;
-  for (const i of inscricoes) {
+  for (const i of inscricoesValidas) {
     const snap = i.ministro_snapshot as Record<string, unknown> | null;
-    if (snap?.is_campo_missionario === true) {
+    const cat = (i.tipo_inscricao || '').trim().toUpperCase();
+    const ehCM = snap?.is_campo_missionario === true || cat.includes('CAMPO MISSIONÁRIO');
+    if (ehCM) {
       totalCampoMiss++;
-      const normal    = (snap.valor_normal     as number | null) ?? 0;
-      const subsidio  = (snap.valor_subsidiado as number | null) ?? 0;
-      totalEconomia  += Math.max(0, normal - subsidio);
+      const valorCheio = cat.includes('ESPOSA') ? 210 : 470;
+      const valorCobrado = Number(i.valor_pago ?? i.valor_final ?? 0);
+      if (valorCheio > valorCobrado) {
+        totalEconomia += (valorCheio - valorCobrado);
+      }
     }
   }
   const campo_missionario = {

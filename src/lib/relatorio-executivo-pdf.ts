@@ -359,9 +359,13 @@ function renderizarResumoExecutivo(doc: jsPDF, data: DashboardExecutivoData, sta
 function renderizarInscricoes(doc: jsPDF, data: DashboardExecutivoData, startY: number): number {
   let y = desenharTituloSecao(doc, startY, '2. INSCRIÇÕES E DISTRIBUIÇÃO MINISTERIAL', 'Estatística oficial de participantes inscritos por categoria funcional e representatividade.');
 
+  // Base efetivada real consolidada das categorias
+  const totalInscritos = data.por_categoria.reduce((s, c) => s + c.inscritos, 0);
+  const totalCredenciados = data.por_categoria.reduce((s, c) => s + c.credenciados, 0);
+
   const bodyCat = data.por_categoria.map(c => {
-    const totalInsc = data.cards.inscritos || 1;
-    const percTotal = ((c.inscritos / totalInsc) * 100).toFixed(1) + '%';
+    const baseTotal = totalInscritos > 0 ? totalInscritos : (data.cards.pagos || data.cards.inscritos || 1);
+    const percTotal = ((c.inscritos / baseTotal) * 100).toFixed(1) + '%';
     const taxaPresenca = c.inscritos > 0 ? ((c.credenciados / c.inscritos) * 100).toFixed(1) + '%' : '0%';
     const freqMedia = c.frequencia_media != null ? `${c.frequencia_media}%` : '—';
     return [
@@ -375,8 +379,6 @@ function renderizarInscricoes(doc: jsPDF, data: DashboardExecutivoData, startY: 
   });
 
   // Linha totalizadora
-  const totalInscritos = data.por_categoria.reduce((s, c) => s + c.inscritos, 0);
-  const totalCredenciados = data.por_categoria.reduce((s, c) => s + c.credenciados, 0);
   bodyCat.push([
     'TOTAL GERAL CONSOLIDADO',
     fmtNum(totalInscritos),
