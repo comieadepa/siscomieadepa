@@ -372,18 +372,21 @@ export async function POST(
 
     // Determina forma e status de pagamento
     const formaStr = String(forma_pagamento ?? '');
-
-    // ── Bloqueio de Isenção Direta pelo Operador (Exclusividade via Supervisor) ──
-    // Se o operador enviar 'isento' diretamente sem autorização de desconto que zere o valor, rejeitar!
-    const temDescontoAutorizado = !!(desconto_autorizacao_id);
-    if (formaStr === 'isento' && tipoNome !== 'Equipe de Apoio' && !temDescontoAutorizado) {
-      return NextResponse.json({
-        error: 'A concessão de isenção direta foi descontinuada no Balcão. A gratuidade/isenção integral deve ser concedida exclusivamente através de autorização de desconto de 100% pelo Supervisor.'
-      }, { status: 400 });
-    }
     let vFinal = tipoNome === 'Equipe de Apoio' ? 0 : (typeof valor_final === 'number' ? valor_final : 0);
     let vOriginal = tipoNome === 'Equipe de Apoio' ? 0 : (typeof valor_original === 'number' ? valor_original : 0);
     let vDesconto = tipoNome === 'Equipe de Apoio' ? 0 : (typeof desconto_valor === 'number' ? desconto_valor : 0);
+
+    // ── Bloqueio de Isenção Direta pelo Operador (Exclusividade via Supervisor ou Gratuidade Regulamentar) ──
+    // Se o valor original for R$ 0,00 pelas regras do evento (ex: viúvas, pastores jubilados, equipe de apoio),
+    // trata-se de Gratuidade Regulamentar legítima.
+    // Se o valor original for > R$ 0,00, a isenção/desconto integral ou parcial exige autorização do Supervisor.
+    const temDescontoAutorizado = !!(desconto_autorizacao_id);
+    const isGratuidadeRegulamentar = vOriginal <= 0 || tipoNome === 'Equipe de Apoio';
+    if (formaStr === 'isento' && !isGratuidadeRegulamentar && !temDescontoAutorizado) {
+      return NextResponse.json({
+        error: 'A concessão de isenção direta foi descontinuada no Balcão. Para inscrições com valor superior a R$ 0,00, a gratuidade ou desconto deve ser autorizado pelo Supervisor.'
+      }, { status: 400 });
+    }
     let isGratuito = tipoNome === 'Equipe de Apoio' || vFinal <= 0 || formaStr === 'isento' || formaStr === 'equipe_apoio';
     let isAsaas = formaStr === 'asaas' && !isGratuito;
     let isPresencial = !isAsaas && !isGratuito;

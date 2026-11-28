@@ -451,7 +451,9 @@ export default function BalcaoPage() {
 
   const temDescontoPendente = descontoAutorizacao?.status === 'pendente';
   const valorDescontoAutorizado = descontoAutorizacao?.status === 'autorizado' ? Number(descontoAutorizacao.valor_desconto) : 0;
-  const valorFinal = Math.max(0, valorBase + (incluirEsposa ? (valorEsposaBase ?? 0) : 0) - cupomDesconto - valorDescontoAutorizado);
+  const valorOriginalTotal = valorBase + (incluirEsposa ? (valorEsposaBase ?? 0) : 0);
+  const isGratuidadeRegulamentar = valorOriginalTotal <= 0;
+  const valorFinal = Math.max(0, valorOriginalTotal - cupomDesconto - valorDescontoAutorizado);
 
   // ── Perfil ministerial AGO + filtragem de categorias ─────
   const tipoJubiladoAutomatico = useMemo(() => findTipoPastorJubilado(tipos), [tipos]);
@@ -3358,8 +3360,20 @@ export default function BalcaoPage() {
             )}
           </section>
 
-          {/* ── Seção: Desconto mediante autorização ── */}
-          {form.tipo_id !== 'equipe_apoio' && (
+          {/* ── Seção: Desconto mediante autorização / Gratuidade Regulamentar ── */}
+          {form.tipo_id !== 'equipe_apoio' && isGratuidadeRegulamentar && (
+            <section className="bg-emerald-950/40 rounded-2xl p-5 mb-4 border border-emerald-500/30">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="w-6 h-6 bg-emerald-500 text-[#0D2B4E] rounded-full flex items-center justify-center text-xs font-black">✓</span>
+                <h2 className="text-emerald-400 font-bold text-sm">Gratuidade Regulamentar</h2>
+              </div>
+              <p className="text-emerald-200/80 text-xs">
+                Esta categoria/modalidade possui gratuidade regulamentar de R$ 0,00 pelas regras do evento. Não é necessária cobrança, forma de pagamento ou autorização do supervisor.
+              </p>
+            </section>
+          )}
+
+          {form.tipo_id !== 'equipe_apoio' && !isGratuidadeRegulamentar && (
             <section className="bg-[#123b63] rounded-2xl p-5 mb-4 border border-white/10">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                 <h2 className="text-white font-bold text-sm flex items-center gap-2">
@@ -3492,10 +3506,12 @@ export default function BalcaoPage() {
             <section className="bg-emerald-950/40 rounded-2xl p-5 mb-4 border border-emerald-500/30">
               <h2 className="text-emerald-400 font-bold text-sm mb-2 flex items-center gap-2">
                 <span className="w-6 h-6 bg-emerald-500 text-[#0D2B4E] rounded-full flex items-center justify-center text-xs font-black">✓</span>
-                Isenção Integral Concedida (R$ 0,00)
+                {isGratuidadeRegulamentar ? 'Gratuidade Regulamentar (R$ 0,00)' : 'Isenção Integral Concedida (R$ 0,00)'}
               </h2>
               <p className="text-emerald-200/80 text-xs">
-                {descontoAutorizacao?.status === 'autorizado'
+                {isGratuidadeRegulamentar
+                  ? 'Inscrição isenta pelas regras regulamentares do evento. Nenhuma cobrança ou forma de pagamento será exigida.'
+                  : descontoAutorizacao?.status === 'autorizado'
                   ? `Inscrição com desconto integral de 100% autorizado pelo supervisor (${descontoAutorizacao.supervisor_nome || 'Liderança'}). Nenhuma cobrança ou forma de pagamento será exigida.`
                   : 'Inscrição com valor final zerado. Nenhuma cobrança ou forma de pagamento será exigida.'}
               </p>
@@ -3570,7 +3586,7 @@ export default function BalcaoPage() {
                   <div className="text-white/50 text-xs bg-white/5 px-2 py-1 rounded-full truncate max-w-[150px]">{tipoSel.nome}</div>
                 )}
               </div>
-              <p className="text-white/30 text-xs mt-1">{valorFinal <= 0 ? (descontoAutorizacao?.status === 'autorizado' ? 'Isenção Integral Autorizada' : 'Gratuito') : form.forma_pagamento === 'asaas' ? 'Cobrança via ASAAS' : 'Pago na hora'}</p>
+              <p className="text-white/30 text-xs mt-1">{valorFinal <= 0 ? (isGratuidadeRegulamentar ? 'Gratuidade Regulamentar' : descontoAutorizacao?.status === 'autorizado' ? 'Isenção Integral Autorizada' : 'Gratuito') : form.forma_pagamento === 'asaas' ? 'Cobrança via ASAAS' : 'Pago na hora'}</p>
             </div>
 
             {/* Botões */}

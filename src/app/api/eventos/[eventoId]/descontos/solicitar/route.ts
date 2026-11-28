@@ -37,13 +37,43 @@ export async function POST(
       return NextResponse.json({ error: 'Modalidade de inscrição é obrigatória.' }, { status: 400 });
     }
 
+    // Validação estrita contra gratuidade regulamentar: se for Equipe de Apoio ou tipo oficial gratuito no banco
+    if (modalidade_nome.trim().toLowerCase() === 'equipe de apoio') {
+      return NextResponse.json({
+        error: 'Inscrições da Equipe de Apoio possuem gratuidade regulamentar. Não é permitido solicitar desconto ao supervisor.'
+      }, { status: 400 });
+    }
+
+    const admin = guard.ctx.supabaseAdmin;
+
+    // Verificar no banco o valor oficial da modalidade/tipo
+    if (tipo_inscricao_id || modalidade_nome) {
+      let queryTipo = admin
+        .from('evento_tipos_inscricao')
+        .select('id, nome, valor')
+        .eq('evento_id', eventoId)
+        .eq('ativo', true);
+
+      if (tipo_inscricao_id) {
+        queryTipo = queryTipo.eq('id', tipo_inscricao_id);
+      } else {
+        queryTipo = queryTipo.ilike('nome', modalidade_nome.trim());
+      }
+
+      const { data: tipoDb } = await queryTipo.maybeSingle();
+      if (tipoDb && Number(tipoDb.valor) <= 0) {
+        return NextResponse.json({
+          error: `A categoria "${tipoDb.nome}" possui gratuidade regulamentar (R$ 0,00). Não é necessário nem permitido solicitar desconto ao supervisor.`
+        }, { status: 400 });
+      }
+    }
+
     const valorOriginalNum = Number(valor_original);
     if (isNaN(valorOriginalNum) || valorOriginalNum <= 0) {
-      return NextResponse.json({ error: 'Valor original deve ser maior que zero para solicitar desconto.' }, { status: 400 });
+      return NextResponse.json({ error: 'Inscrição com gratuidade regulamentar ou valor zerado não necessita de desconto do supervisor.' }, { status: 400 });
     }
 
     const valorOriginalFix = Math.round(valorOriginalNum * 100) / 100;
-    const admin = guard.ctx.supabaseAdmin;
 
     // Se for solicitação retroativa vinculada a uma inscrição existente
     if (inscricao_id) {
