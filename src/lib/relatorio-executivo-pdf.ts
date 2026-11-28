@@ -357,7 +357,13 @@ function renderizarResumoExecutivo(doc: jsPDF, data: DashboardExecutivoData, sta
 // SEÇÃO: INSCRIÇÕES & CATEGORIAS
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderizarInscricoes(doc: jsPDF, data: DashboardExecutivoData, startY: number): number {
-  let y = desenharTituloSecao(doc, startY, '2. INSCRIÇÕES E DISTRIBUIÇÃO MINISTERIAL', 'Estatística oficial de participantes inscritos por categoria funcional e representatividade.');
+  const totalPagos = data.financeiro?.total_pagos ?? 0;
+  const totalIsentos = data.financeiro?.total_isentos ?? 0;
+  const subtituloInscricoes = totalPagos > 0 || totalIsentos > 0
+    ? `Estatística oficial de participantes inscritos por categoria (${fmtNum(totalPagos)} Pagos + ${fmtNum(totalIsentos)} Isentos Regulamentares).`
+    : 'Estatística oficial de participantes inscritos por categoria funcional e representatividade.';
+
+  let y = desenharTituloSecao(doc, startY, '2. INSCRIÇÕES E DISTRIBUIÇÃO MINISTERIAL', subtituloInscricoes);
 
   // Base efetivada real consolidada das categorias
   const totalInscritos = data.por_categoria.reduce((s, c) => s + c.inscritos, 0);
@@ -378,9 +384,13 @@ function renderizarInscricoes(doc: jsPDF, data: DashboardExecutivoData, startY: 
     ];
   });
 
-  // Linha totalizadora
+  // Linha totalizadora com discriminação explícita
+  const labelTotal = totalPagos > 0 || totalIsentos > 0
+    ? `TOTAL GERAL CONSOLIDADO (${fmtNum(totalPagos)} Pagos + ${fmtNum(totalIsentos)} Isentos)`
+    : 'TOTAL GERAL CONSOLIDADO';
+
   bodyCat.push([
-    'TOTAL GERAL CONSOLIDADO',
+    labelTotal,
     fmtNum(totalInscritos),
     '100.0%',
     fmtNum(totalCredenciados),
