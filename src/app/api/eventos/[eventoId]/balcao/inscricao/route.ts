@@ -647,17 +647,43 @@ export async function POST(
         if (campoIdSnapshot) {
           const { data } = await supabase
             .from('campos')
-            .select('nome,is_campo_missionario,custom_fields')
+            .select('id,nome,is_campo_missionario,custom_fields')
             .eq('id', campoIdSnapshot)
             .maybeSingle();
           campoData = data;
         } else if (campoNomeViaCf) {
-          const { data } = await supabase
-            .from('campos')
-            .select('nome,is_campo_missionario,custom_fields')
-            .ilike('nome', campoNomeViaCf.trim())
-            .maybeSingle();
-          campoData = data;
+          // Prioriza resolução estrita dentro da supervisão
+          if (supervisaoIdSnapshot) {
+            const { data: exatoSup } = await supabase
+              .from('campos')
+              .select('id,nome,is_campo_missionario,custom_fields')
+              .eq('supervisao_id', supervisaoIdSnapshot)
+              .ilike('nome', campoNomeViaCf.trim())
+              .limit(1);
+            if (exatoSup && exatoSup.length > 0) {
+              campoData = exatoSup[0];
+            } else {
+              // Correspondência inequívoca por prefixo na mesma supervisão (apenas se houver exatamente 1 campo correspondente)
+              const { data: prefixoSup } = await supabase
+                .from('campos')
+                .select('id,nome,is_campo_missionario,custom_fields')
+                .eq('supervisao_id', supervisaoIdSnapshot)
+                .ilike('nome', campoNomeViaCf.trim() + '%')
+                .limit(2);
+              if (prefixoSup && prefixoSup.length === 1) {
+                campoData = prefixoSup[0];
+              }
+            }
+          }
+
+          if (!campoData && !supervisaoIdSnapshot) {
+            const { data } = await supabase
+              .from('campos')
+              .select('id,nome,is_campo_missionario,custom_fields')
+              .ilike('nome', campoNomeViaCf.trim())
+              .maybeSingle();
+            campoData = data;
+          }
         }
 
         if (campoData) {

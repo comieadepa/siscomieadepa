@@ -1219,12 +1219,18 @@ export default function BalcaoPage() {
             camposDaSup.forEach(c => map.set(c.id, c));
             return Array.from(map.values());
           });
-          // Tenta achar o campo primeiro por ID (FK via congregação), depois por nome (custom_fields)
+          // Tenta achar o campo primeiro por ID (FK via congregação), depois por nome exato, prefixo ou contenção na supervisão
           const normNome = (s: string) => s.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+          const nomeBusca = payload.campo_nome ? normNome(payload.campo_nome) : '';
+          const matchExato = nomeBusca ? camposDaSup.filter(c => normNome(c.nome) === nomeBusca) : [];
+          const matchPrefixo = (!matchExato.length && nomeBusca) ? camposDaSup.filter(c => normNome(c.nome).startsWith(nomeBusca)) : [];
+          const matchContem = (!matchExato.length && !matchPrefixo.length && nomeBusca) ? camposDaSup.filter(c => normNome(c.nome).includes(nomeBusca)) : [];
+
+          // Correspondência estritamente inequívoca (apenas se houver exatamente 1 correspondente)
           campoEncontrado = camposDaSup.find(c => c.id === payload.campo_id)
-            ?? (payload.campo_nome
-                ? camposDaSup.find(c => normNome(c.nome) === normNome(payload.campo_nome!))
-                : undefined);
+            ?? (matchExato.length === 1 ? matchExato[0] : undefined)
+            ?? (matchPrefixo.length === 1 ? matchPrefixo[0] : undefined)
+            ?? (matchContem.length === 1 ? matchContem[0] : undefined);
         }
 
         const campoMissionario = payload.is_campo_missionario ?? campoEncontrado?.is_campo_missionario ?? false;
@@ -2682,9 +2688,16 @@ export default function BalcaoPage() {
               </button>
             </div>
             {ministroEncontrado && (
-              <div className="mt-2 bg-emerald-900/50 border border-emerald-500/30 rounded-lg px-4 py-2 text-sm text-emerald-300 flex items-center gap-2">
-                <span className="text-emerald-400">✅</span>
-                <span>Ministro encontrado: <strong>{nomeMinistro}</strong></span>
+              <div className="mt-2 bg-emerald-900/50 border border-emerald-500/30 rounded-lg px-4 py-2 text-sm text-emerald-300 flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-emerald-400">✅</span>
+                  <span>Ministro encontrado: <strong>{nomeMinistro}</strong></span>
+                </div>
+                {descontoCampoMissionario && (
+                  <span className="bg-amber-500/20 text-amber-300 border border-amber-400/40 text-xs px-2.5 py-0.5 rounded-full font-bold">
+                    🌿 Campo Missionário
+                  </span>
+                )}
               </div>
             )}
             {cpfStatus === 'nao_encontrado' && (

@@ -16,6 +16,58 @@ function getClientIp(request: NextRequest) {
   return request.headers.get('x-real-ip') || 'unknown';
 }
 
+
+async function resolverCampoSupervisao(
+  supabase: any,
+  campoNomeTexto: string | null | undefined,
+  supervisaoId: string | null | undefined
+): Promise<{ id: string; nome: string; is_campo_missionario: boolean } | null> {
+  if (!campoNomeTexto || !campoNomeTexto.trim()) return null;
+  const texto = campoNomeTexto.trim();
+
+  // 1. Prioridade absoluta: buscar dentro da supervisão vinculada
+  if (supervisaoId) {
+    // 1.1 Igualdade exata dentro da supervisão
+    const { data: exatoSup } = await supabase
+      .from('campos')
+      .select('id, nome, is_campo_missionario')
+      .eq('supervisao_id', supervisaoId)
+      .ilike('nome', texto)
+      .limit(1);
+    if (exatoSup && exatoSup.length > 0) return exatoSup[0];
+
+    // 1.2 Correspondência inequívoca por prefixo dentro da supervisão (somente se houver exatamente 1 campo correspondente)
+    const { data: prefixoSup } = await supabase
+      .from('campos')
+      .select('id, nome, is_campo_missionario')
+      .eq('supervisao_id', supervisaoId)
+      .ilike('nome', texto + '%')
+      .limit(2);
+    if (prefixoSup && prefixoSup.length === 1) return prefixoSup[0];
+
+    // 1.3 Correspondência inequívoca por contenção dentro da supervisão (somente se houver exatamente 1 campo correspondente)
+    const { data: contemSup } = await supabase
+      .from('campos')
+      .select('id, nome, is_campo_missionario')
+      .eq('supervisao_id', supervisaoId)
+      .ilike('nome', '%' + texto + '%')
+      .limit(2);
+    if (contemSup && contemSup.length === 1) return contemSup[0];
+  }
+
+  // 2. Se não houver supervisão informada, busca estrita por nome exato para evitar ambiguidade entre supervisões distintas
+  if (!supervisaoId) {
+    const { data: exatoGeral } = await supabase
+      .from('campos')
+      .select('id, nome, is_campo_missionario')
+      .ilike('nome', texto)
+      .limit(1);
+    if (exatoGeral && exatoGeral.length > 0) return exatoGeral[0];
+  }
+
+  return null;
+}
+
 function readCustomField(obj: Record<string, unknown> | null | undefined, keys: string[]) {
   if (!obj) return null;
   for (const key of keys) {
@@ -124,29 +176,7 @@ export async function GET(request: NextRequest) {
           isCampoMissionarioAssoc = !!cRow.is_campo_missionario;
         }
       } else if (campoNomeAssoc) {
-        let campoQuery = supabase
-          .from('campos')
-          .select('id, nome, is_campo_missionario')
-          .ilike('nome', campoNomeAssoc.trim());
-
-        if (ministroVinculado?.supervisao_id) {
-          campoQuery = campoQuery.eq('supervisao_id', ministroVinculado.supervisao_id);
-        }
-
-        const { data: campoRows } = await campoQuery.limit(1);
-        let cRow = campoRows && campoRows.length > 0 ? campoRows[0] : null;
-
-        if (!cRow && ministroVinculado?.supervisao_id) {
-          const { data: fallbackRows } = await supabase
-            .from('campos')
-            .select('id, nome, is_campo_missionario')
-            .ilike('nome', campoNomeAssoc.trim())
-            .limit(1);
-          if (fallbackRows && fallbackRows.length > 0) {
-            cRow = fallbackRows[0];
-          }
-        }
-
+        const cRow = await resolverCampoSupervisao(supabase, campoNomeAssoc, ministroVinculado?.supervisao_id);
         if (cRow) {
           campoIdAssoc = cRow.id;
           campoNomeAssoc = cRow.nome?.trim() || campoNomeAssoc;
@@ -285,31 +315,7 @@ export async function GET(request: NextRequest) {
         isCampoMissionarioConjuge = !!campoRow.is_campo_missionario;
       }
     } else if (campoNomeViaCfConjuge) {
-      let campoQuery = supabase
-        .from('campos')
-        .select('id, nome, is_campo_missionario')
-        .ilike('nome', campoNomeViaCfConjuge.trim());
-
-      if (conjugeRow.supervisao_id) {
-        campoQuery = campoQuery.eq('supervisao_id', conjugeRow.supervisao_id);
-      }
-
-      const { data: campoRows } = await campoQuery.limit(1);
-      
-      let campoRow = campoRows && campoRows.length > 0 ? campoRows[0] : null;
-
-      if (!campoRow && conjugeRow.supervisao_id) {
-        // Se não achar nada com a supervisão vinculada, tenta buscar geral só por nome
-        const { data: fallbackRows } = await supabase
-          .from('campos')
-          .select('id, nome, is_campo_missionario')
-          .ilike('nome', campoNomeViaCfConjuge.trim())
-          .limit(1);
-        if (fallbackRows && fallbackRows.length > 0) {
-          campoRow = fallbackRows[0];
-        }
-      }
-
+      const campoRow = await resolverCampoSupervisao(supabase, campoNomeViaCfConjuge, conjugeRow.supervisao_id);
       if (campoRow) {
         campoIdConjuge = campoRow.id;
         campoNomeConjuge = campoRow.nome?.trim() || campoNomeViaCfConjuge;
@@ -407,31 +413,7 @@ export async function GET(request: NextRequest) {
       isCampoMissionario = !!campoRow.is_campo_missionario;
     }
   } else if (campoNomeViaCf) {
-    let campoQuery = supabase
-      .from('campos')
-      .select('id, nome, is_campo_missionario')
-      .ilike('nome', campoNomeViaCf.trim());
-
-    if (row.supervisao_id) {
-      campoQuery = campoQuery.eq('supervisao_id', row.supervisao_id);
-    }
-
-    const { data: campoRows } = await campoQuery.limit(1);
-    
-    let campoRow = campoRows && campoRows.length > 0 ? campoRows[0] : null;
-
-    if (!campoRow && row.supervisao_id) {
-      // Se não achar nada com a supervisão vinculada, tenta buscar geral só por nome
-      const { data: fallbackRows } = await supabase
-        .from('campos')
-        .select('id, nome, is_campo_missionario')
-        .ilike('nome', campoNomeViaCf.trim())
-        .limit(1);
-      if (fallbackRows && fallbackRows.length > 0) {
-        campoRow = fallbackRows[0];
-      }
-    }
-
+    const campoRow = await resolverCampoSupervisao(supabase, campoNomeViaCf, row.supervisao_id);
     if (campoRow) {
       campoId = campoRow.id;
       campoNome = campoRow.nome?.trim() || campoNomeViaCf;
