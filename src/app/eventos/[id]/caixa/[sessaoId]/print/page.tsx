@@ -17,6 +17,7 @@ interface Sessao {
   saldo_dinheiro_esperado: number | null;
   saldo_dinheiro_informado: number | null;
   divergencia_dinheiro: number | null;
+  saldo_inicial?: number | null;
   observacoes: string | null;
 }
 
@@ -216,7 +217,8 @@ export default function CaixaPrintPage() {
     });
 
     const totalSangrias = sangrias.reduce((s, o) => s + Number(o.valor), 0);
-    const saldoEsperadoDinheiro = dinheiro - totalSangrias;
+    const saldoInicial = Number(sessao?.saldo_inicial || 0);
+    const saldoEsperadoDinheiro = Math.max(0, (saldoInicial + dinheiro) - totalSangrias);
 
     return {
       totalRecebido,
@@ -225,6 +227,7 @@ export default function CaixaPrintPage() {
       cartao,
       cortesiaQtd,
       totalSangrias,
+      saldoInicial,
       saldoEsperadoDinheiro
     };
   }, [transacoes, sangrias]);
@@ -342,15 +345,23 @@ export default function CaixaPrintPage() {
             <td className="p-2 font-medium text-gray-600 bg-gray-50">(-) Total de Sangrias (Dinheiro retirado)</td>
             <td className="p-2 font-bold text-red-600 text-right">-{fmtMoeda(resumo.totalSangrias)}</td>
           </tr>
+          {resumo.saldoInicial > 0 && (
+            <tr className="border-b border-gray-200">
+              <td className="p-2 font-medium text-gray-600 bg-gray-50">Saldo Inicial de Caixa</td>
+              <td className="p-2 font-bold text-gray-800 text-right">{fmtMoeda(resumo.saldoInicial)}</td>
+            </tr>
+          )}
           <tr className="border-b border-gray-200 font-bold bg-[#eff6ff]">
-            <td className="p-2 text-[#1e40af]">Saldo Esperado em Dinheiro</td>
+            <td className="p-2 text-[#1e40af]">Saldo Líquido em Dinheiro</td>
             <td className="p-2 text-[#1e40af] text-right">{fmtMoeda(resumo.saldoEsperadoDinheiro)}</td>
           </tr>
           <tr className="border-b border-gray-200 font-bold bg-gray-50">
             <td className="p-2 text-gray-700">Saldo Informado pelo Operador</td>
-            <td className="p-2 text-gray-800 text-right">{sessao.saldo_dinheiro_informado !== null ? fmtMoeda(sessao.saldo_dinheiro_informado) : '—'}</td>
+            <td className="p-2 text-gray-800 text-right">
+              {sessao.saldo_dinheiro_informado !== null ? fmtMoeda(sessao.saldo_dinheiro_informado) : 'Não informado'}
+            </td>
           </tr>
-          <tr className={`font-bold ${Number(sessao.divergencia_dinheiro ?? 0) < 0 ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
+          <tr className={`font-bold ${sessao.divergencia_dinheiro !== null && Number(sessao.divergencia_dinheiro) < 0 ? 'bg-red-50 text-red-700' : sessao.divergencia_dinheiro !== null ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-50 text-gray-500'}`}>
             <td className="p-2">Divergência de Caixa (Falta/Sobra)</td>
             <td className="p-2 text-right">
               {sessao.divergencia_dinheiro !== null ? (
@@ -358,7 +369,7 @@ export default function CaixaPrintPage() {
                   {Number(sessao.divergencia_dinheiro) > 0 ? '+' : ''}
                   {fmtMoeda(sessao.divergencia_dinheiro)}
                 </>
-              ) : '—'}
+              ) : 'Não apurada'}
             </td>
           </tr>
         </tbody>

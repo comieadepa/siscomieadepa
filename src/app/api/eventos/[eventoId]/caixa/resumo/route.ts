@@ -135,7 +135,7 @@ export async function GET(
   // 3. Buscar inscrições realizadas nesta sessão de caixa
   const { data: inscricoes } = await supabase
     .from('evento_inscricoes')
-    .select('id, nome_inscrito, valor_pago, status_pagamento, forma_pagamento, created_at')
+    .select('id, nome_inscrito, valor_original, desconto_valor, valor_pago, status_pagamento, forma_pagamento, created_at')
     .eq('caixa_sessao_id', sessao.id)
     .eq('evento_id', eventoId)
     .eq('origem', 'balcao');
@@ -181,20 +181,26 @@ export async function GET(
   let cartaoRecebido = 0;
   let cortesiasQtd = 0;
   let cortesiasValor = 0;
+  let totalDescontos = 0;
+  let inscricoesPagasQtd = 0;
 
   // Processar inscrições
   inscList.forEach((ins: any) => {
     const forma = String(ins.forma_pagamento || '').toLowerCase();
     const status = String(ins.status_pagamento || '').toLowerCase();
     const valor = Number(ins.valor_pago || 0);
+    const desc = Number(ins.desconto_valor || 0);
+    totalDescontos += desc;
 
     if (status === 'isento') {
       cortesiasQtd += 1;
-      cortesiasValor += valor;
+      cortesiasValor += Number(ins.valor_original || valor || 0);
     } else if (forma === 'misto') {
+      inscricoesPagasQtd += 1;
       // O valor de inscrições com pagamento misto é computado pelas parcelas em evento_ordens_pagamento
       // evitando qualquer dupla contagem.
     } else {
+      inscricoesPagasQtd += 1;
       if (forma === 'dinheiro') {
         dinheiroRecebido += valor;
       } else if (forma === 'pix') {
@@ -240,8 +246,10 @@ export async function GET(
     totalSangrias += Number(sang.valor || 0);
   });
 
+  const saldoInicial = Number((sessao as any).saldo_inicial || 0);
   const totalRecebido = dinheiroRecebido + pixRecebido + cartaoRecebido + cortesiasValor + complementosValor;
-  const saldoEsperadoDinheiro = Math.max(0, dinheiroRecebido - totalSangrias);
+  // Fórmula oficial: saldo inicial + recebimentos em dinheiro - sangrias e saídas
+  const saldoEsperadoDinheiro = Math.max(0, (saldoInicial + dinheiroRecebido) - totalSangrias);
 
   // 7. Montar a timeline cronológica consolidada
   const timeline: any[] = [];
@@ -289,15 +297,23 @@ export async function GET(
     ok: true,
     sessao,
     resumo: {
+      totalInscricoes: inscList.length,
+      inscricoesPagasQtd,
+      saldoInicial,
       totalRecebido,
       dinheiroRecebido,
       pixRecebido,
       cartaoRecebido,
       cortesiasQtd,
       cortesiasValor,
+      totalDescontos,
       complementosQtd,
       complementosValor,
+      mistoQtd,
+      mistoValor,
       totalSangrias,
+      sangriasQtd: sangList.length,
+      sangriasList: sangList,
       saldoEsperadoDinheiro,
     },
     timeline,

@@ -148,14 +148,17 @@ export async function GET(
       else totalCartao += val;
     });
 
+    const saldoInicial = Number((sessao as any).saldo_inicial || 0);
     const totalSangrias = sangList.reduce((acc, s: any) => acc + Number(s.valor || 0), 0);
     const totalRecebido = totalDinheiro + totalPix + totalCartao;
-    const saldoDinheiroEsperado = Math.max(0, totalDinheiro - totalSangrias);
+    // Fórmula: saldo inicial + recebimentos em dinheiro - sangrias e saídas
+    const saldoDinheiroEsperado = Math.max(0, (saldoInicial + totalDinheiro) - totalSangrias);
 
     return NextResponse.json({
       ok: true,
       sessao,
       totais: {
+        saldoInicial,
         totalRecebido,
         totalDinheiro,
         totalPix,
@@ -164,6 +167,7 @@ export async function GET(
         saldoDinheiroEsperado,
         saldoDinheiroInformado: sessao.saldo_dinheiro_informado,
         divergenciaDinheiro: sessao.divergencia_dinheiro,
+        conferido: sessao.saldo_dinheiro_informado !== null,
         totalInscricoes: inscList.length,
         totalCortesiasQtd,
         totalCortesiasValor,
@@ -206,7 +210,88 @@ export async function GET(
     return NextResponse.json({ error: 'Erro ao listar caixas: ' + errSessoes.message }, { status: 500 });
   }
 
-  // 4. Buscar operadores para filtro caso o usuário seja admin
+  // 4. Agregar métricas para cada sessão (Qtd. Inscrições, Total Arrecadado, Total Sangrias, Saldo Líquido)
+  const sessoesList = sessoes || [];
+  const sessoesIds = sessoesList.map(s => s.id);
+
+  let metricasPorSessao: Record<string, { qtdInscricoes: number; totalArrecadado: number; totalSangrias: number; saldoLiquidoDinheiro: number }> = {};
+  sessoesList.forEach(s => {
+    metricasPorSessao[s.id] = {
+      qtdInscricoes: 0,
+      totalArrecadado: 0,
+      totalSangrias: 0,
+      saldoLiquidoDinheiro: Number(s.saldo_dinheiro_esperado ?? ((Number((s as any).saldo_inicial || 0)) - 0)),
+    };
+  });
+
+  if (sessoesIds.length > 0) {
+    // Inscrições por sessão
+    const { data: inscsSessoes } = await supabase
+      .from('evento_inscricoes')
+      .select('caixa_sessao_id, valor_pago, status_pagamento, forma_pagamento')
+      .in('caixa_sessao_id', sessoesIds);
+
+    (inscsSessoes || []).forEach((ins: any) => {
+      const sId = ins.caixa_sessao_id;
+      if (sId && metricasPorSessao[sId]) {
+        metricasPorSessao[sId].qtdInscricoes += 1;
+        const valor = Number(ins.valor_pago || 0);
+        const forma = String(ins.forma_pagamento || '').toLowerCase();
+        // Não soma valor de 'misto' aqui se houver ordens, pois será somado via ordens
+        if (forma !== 'misto') {
+          metricasPorSessao[sId].totalArrecadado += valor;
+        }
+      }
+    });
+
+    // Ordens por sessão (complementos e pagamentos mistos)
+    const { data: ordsSessoes } = await supabase
+      .from('evento_ordens_pagamento')
+      .select('valor, status, tipo_ordem, metadata, evento_inscricoes!inner(caixa_sessao_id)')
+      .in('status', ['pago'])
+      .in('tipo_ordem', ['complemento', 'pagamento_misto'])
+      .in('evento_inscricoes.caixa_sessao_id', sessoesIds);
+
+    (ordsSessoes || []).forEach((ord: any) => {
+      const sId = (ord.evento_inscricoes as any)?.caixa_sessao_id;
+      if (sId && metricasPorSessao[sId]) {
+        metricasPorSessao[sId].totalArrecadado += Number(ord.valor || 0);
+      }
+    });
+
+    // Sangrias por sessão
+    const { data: sangsSessoes } = await supabase
+      .from('evento_caixa_sangrias')
+      .select('caixa_sessao_id, valor, status')
+      .in('caixa_sessao_id', sessoesIds)
+      .eq('status', 'registrada');
+
+    (sangsSessoes || []).forEach((sg: any) => {
+      const sId = sg.caixa_sessao_id;
+      if (sId && metricasPorSessao[sId]) {
+        metricasPorSessao[sId].totalSangrias += Number(sg.valor || 0);
+      }
+    });
+  }
+
+  const sessoesEnriquecidas = sessoesList.map(s => {
+    const met = metricasPorSessao[s.id] || {
+      qtdInscricoes: 0,
+      totalArrecadado: 0,
+      totalSangrias: 0,
+      saldoLiquidoDinheiro: Number(s.saldo_dinheiro_esperado ?? 0),
+    };
+
+    return {
+      ...s,
+      qtd_inscricoes: met.qtdInscricoes,
+      total_arrecadado: met.totalArrecadado,
+      total_sangrias: met.totalSangrias,
+      saldo_liquido_dinheiro: Number(s.saldo_dinheiro_esperado ?? met.saldoLiquidoDinheiro),
+    };
+  });
+
+  // 5. Buscar operadores para filtro caso o usuário seja admin
   let operadoresDisponiveis: any[] = [];
   if (operador.isAdmin) {
     const { data: ops } = await supabase
@@ -224,7 +309,7 @@ export async function GET(
       id: operador.equipeId,
       nome: operador.nome,
     },
-    sessoes: sessoes || [],
+    sessoes: sessoesEnriquecidas,
     operadoresDisponiveis,
   });
 }

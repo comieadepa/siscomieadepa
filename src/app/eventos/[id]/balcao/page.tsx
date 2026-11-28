@@ -914,7 +914,10 @@ export default function BalcaoPage() {
     e.preventDefault();
     if (!id || !caixaSessao) return;
 
-    const valorNum = parseFloat(saldoInformado);
+    // Se o operador não digitou conferência física manual, utiliza automaticamente o saldo esperado
+    const informadoTrim = String(saldoInformado || '').trim();
+    const valorNum = informadoTrim !== '' ? parseFloat(informadoTrim) : (caixaResumo?.saldoEsperadoDinheiro ?? 0);
+
     if (isNaN(valorNum) || valorNum < 0) {
       setFechandoCaixaErro('O saldo em dinheiro informado precisa ser zero ou maior.');
       return;
@@ -937,7 +940,7 @@ export default function BalcaoPage() {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          saldo_dinheiro_informado: valorNum,
+          saldo_dinheiro_informado: informadoTrim !== '' ? valorNum : null,
           observacoes: obsFechamento,
         }),
       });
@@ -4828,8 +4831,8 @@ export default function BalcaoPage() {
               )}
               {/* Modal de Fechamento de Caixa */}
               {modalFecharCaixaAberto && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-                  <div className="bg-[#0D2B4E] border border-white/10 w-full max-w-md rounded-2xl shadow-2xl p-6 relative">
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+                  <div className="bg-[#0D2B4E] border border-white/20 w-full max-w-lg rounded-2xl shadow-2xl p-6 relative max-h-[92vh] overflow-y-auto">
                     <button
                       type="button"
                       onClick={() => {
@@ -4840,11 +4843,11 @@ export default function BalcaoPage() {
                     >
                       ✕
                     </button>
-                    <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2">
-                      🔒 Fechar e Imprimir Caixa
+                    <h3 className="text-lg font-bold text-white mb-1 flex items-center gap-2">
+                      🔒 Encerrar Caixa
                     </h3>
                     <p className="text-xs text-white/60 mb-4">
-                      Confirme os valores arrecadados nesta sessão operacional.
+                      Confira o demonstrativo automático baseado nas movimentações registradas nesta sessão.
                     </p>
 
                     <form onSubmit={executarFecharCaixa} className="space-y-4">
@@ -4854,45 +4857,106 @@ export default function BalcaoPage() {
                         </div>
                       )}
 
-                      <div className="bg-[#1a3050] border border-white/10 p-3 rounded-lg text-xs space-y-2 text-white/80">
-                        <div className="flex justify-between">
-                          <span>Total Geral Esperado:</span>
-                          <span className="font-bold text-white">{fmtMoeda(caixaResumo?.totalRecebido || 0)}</span>
+                      {/* Demonstrativo Completo de Fechamento */}
+                      <div className="bg-[#1a3050] border border-white/10 rounded-xl p-4 text-xs space-y-3 text-white/90">
+                        <div className="border-b border-white/10 pb-2 flex justify-between items-center">
+                          <span className="text-white/60 font-semibold uppercase text-[11px]">Resumo Operacional</span>
+                          <span className="bg-emerald-500/20 text-emerald-400 font-bold px-2 py-0.5 rounded text-[10px]">
+                            {caixaResumo?.totalInscricoes || caixaTimeline.filter((t: any) => t.tipo === 'Inscrição').length} Inscrições
+                          </span>
                         </div>
-                        <div className="flex justify-between">
-                          <span>Esperado em Dinheiro:</span>
-                          <span className="font-bold text-emerald-400">{fmtMoeda(caixaResumo?.saldoEsperadoDinheiro || 0)}</span>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="bg-white/5 p-2 rounded-lg">
+                            <span className="text-white/50 block text-[10px] uppercase">💰 Total Arrecadado</span>
+                            <span className="font-bold text-white text-sm">{fmtMoeda(caixaResumo?.totalRecebido || 0)}</span>
+                          </div>
+                          <div className="bg-emerald-950/40 border border-emerald-500/20 p-2 rounded-lg">
+                            <span className="text-emerald-400 block text-[10px] uppercase font-bold">💵 Saldo Líq. Dinheiro</span>
+                            <span className="font-black text-emerald-400 text-sm">{fmtMoeda(caixaResumo?.saldoEsperadoDinheiro || 0)}</span>
+                          </div>
                         </div>
+
+                        {/* Detalhamento por Forma de Pagamento */}
+                        <div className="space-y-1.5 pt-1">
+                          {Number(caixaResumo?.saldoInicial || 0) > 0 && (
+                            <div className="flex justify-between text-blue-300">
+                              <span>• Saldo Inicial da Sessão:</span>
+                              <span className="font-semibold">{fmtMoeda(caixaResumo?.saldoInicial || 0)}</span>
+                            </div>
+                          )}
+                          <div className="flex justify-between text-white/70">
+                            <span>• Recebimentos em Dinheiro:</span>
+                            <span className="font-semibold text-white">{fmtMoeda(caixaResumo?.dinheiroRecebido || 0)}</span>
+                          </div>
+                          <div className="flex justify-between text-white/70">
+                            <span>• Recebimentos em PIX:</span>
+                            <span className="font-semibold text-white">{fmtMoeda(caixaResumo?.pixRecebido || 0)}</span>
+                          </div>
+                          <div className="flex justify-between text-white/70">
+                            <span>• Recebimentos em Cartão:</span>
+                            <span className="font-semibold text-white">{fmtMoeda(caixaResumo?.cartaoRecebido || 0)}</span>
+                          </div>
+                          {Number(caixaResumo?.cortesiasValor || 0) > 0 && (
+                            <div className="flex justify-between text-emerald-300">
+                              <span>• Gratuidades Regulamentares ({caixaResumo?.cortesiasQtd || 0}):</span>
+                              <span>{fmtMoeda(caixaResumo?.cortesiasValor || 0)}</span>
+                            </div>
+                          )}
+                          {Number(caixaResumo?.totalDescontos || 0) > 0 && (
+                            <div className="flex justify-between text-amber-300">
+                              <span>• Descontos Autorizados:</span>
+                              <span>−{fmtMoeda(caixaResumo?.totalDescontos || 0)}</span>
+                            </div>
+                          )}
+                          <div className="flex justify-between text-red-300 border-t border-white/5 pt-1">
+                            <span>• Sangrias Realizadas ({caixaResumo?.sangriasQtd || 0}):</span>
+                            <span className="font-semibold">−{fmtMoeda(caixaResumo?.totalSangrias || 0)}</span>
+                          </div>
+                        </div>
+
+                        {/* Relação das Sangrias se houver */}
+                        {(caixaResumo?.sangriasList?.length > 0 || caixaTimeline.some((t: any) => t.tipo === 'Sangria')) && (
+                          <div className="bg-black/20 p-2 rounded-lg border border-white/5 space-y-1 text-[11px]">
+                            <span className="text-white/50 block font-semibold">Relação de Saídas / Sangrias:</span>
+                            {(caixaResumo?.sangriasList || caixaTimeline.filter((t: any) => t.tipo === 'Sangria')).map((sg: any, idx: number) => (
+                              <div key={idx} className="flex justify-between text-red-300/80">
+                                <span>{sg.retirado_por || sg.nome || 'Supervisor'} ({new Date(sg.created_at || sg.data).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})</span>
+                                <span className="font-bold">−{fmtMoeda(Math.abs(sg.valor))}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-300 mb-1 uppercase tracking-wide">
-                          Saldo Contado em Dinheiro (R$) *
+                      {/* Conferência Física Opcional */}
+                      <div className="bg-white/5 border border-white/10 rounded-xl p-3 space-y-2">
+                        <label className="block text-[11px] font-semibold text-white/70 uppercase tracking-wide">
+                          Conferência Física Manual em Dinheiro (Opcional)
                         </label>
                         <input
                           type="number"
                           step="0.01"
                           min="0.00"
-                          required
                           value={saldoInformado}
                           onChange={(e) => setSaldoInformado(e.target.value)}
-                          placeholder="Digite o valor contado em mãos"
-                          className="w-full border border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 bg-[#1a3050] text-white"
+                          placeholder={`Deixe em branco para confirmar ${fmtMoeda(caixaResumo?.saldoEsperadoDinheiro || 0)}`}
+                          className="w-full border border-gray-600 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-[#1a3050] text-white"
                         />
-                        <p className="text-[10px] text-gray-400 mt-1">
-                          A divergência será calculada automaticamente comparando com o saldo esperado de {fmtMoeda(caixaResumo?.saldoEsperadoDinheiro || 0)}.
+                        <p className="text-[10px] text-white/40">
+                          Se não preenchido, o sistema confirma o saldo líquido exato das movimentações, sem gerar divergências fictícias.
                         </p>
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-gray-300 mb-1 uppercase tracking-wide">
-                          Observações de Fechamento
+                        <label className="block text-[11px] font-semibold text-white/70 mb-1 uppercase tracking-wide">
+                          Observações do Fechamento (Opcional)
                         </label>
                         <textarea
                           value={obsFechamento}
                           onChange={(e) => setObsFechamento(e.target.value)}
-                          placeholder="Observações adicionais se houver diferença de caixa..."
-                          className="w-full border border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 bg-[#1a3050] text-white h-20 resize-none"
+                          placeholder="Anotações gerais do encerramento de turno..."
+                          className="w-full border border-gray-600 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-[#1a3050] text-white h-16 resize-none"
                         />
                       </div>
 
@@ -4903,16 +4967,16 @@ export default function BalcaoPage() {
                             setModalFecharCaixaAberto(false);
                             setFechandoCaixaErro(null);
                           }}
-                          className="flex-1 border border-white/20 text-white/70 hover:text-white hover:border-white/40 py-2.5 rounded-lg text-sm font-bold transition"
+                          className="flex-1 border border-white/20 text-white/70 hover:text-white hover:border-white/40 py-2.5 rounded-lg text-xs font-bold transition"
                         >
                           Cancelar
                         </button>
                         <button
                           type="submit"
                           disabled={fechandoCaixaLoading}
-                          className="flex-1 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white py-2.5 rounded-lg text-sm font-bold transition"
+                          className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-900/30"
                         >
-                          {fechandoCaixaLoading ? 'Fechando...' : 'Fechar e Imprimir'}
+                          {fechandoCaixaLoading ? 'Encerrando...' : '✓ Confirmar Encerramento e Imprimir'}
                         </button>
                       </div>
                     </form>
@@ -5003,15 +5067,25 @@ export default function BalcaoPage() {
                           <th className="py-3 px-4">Abertura</th>
                           <th className="py-3 px-4">Fechamento</th>
                           <th className="py-3 px-4">Status</th>
-                          <th className="py-3 px-4 text-right">Esperado (Dinheiro)</th>
-                          <th className="py-3 px-4 text-right">Informado</th>
+                          <th className="py-3 px-4 text-center">Qtd. Inscrições</th>
+                          <th className="py-3 px-4 text-right">Total Arrecadado</th>
+                          <th className="py-3 px-4 text-right">Total Sangrias</th>
+                          <th className="py-3 px-4 text-right">Saldo Líquido Dinheiro</th>
+                          <th className="py-3 px-4 text-right">Saldo Informado</th>
                           <th className="py-3 px-4 text-right">Divergência</th>
                           <th className="py-3 px-4 text-center">Ações</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/10 text-white/90">
                         {historicoSessoes.map((s: any) => {
-                          const div = Number(s.divergencia_dinheiro || 0);
+                          const saldoLiq = Number(s.saldo_liquido_dinheiro ?? s.saldo_dinheiro_esperado ?? 0);
+                          const totalArrec = Number(s.total_arrecadado ?? s.saldo_dinheiro_esperado ?? 0);
+                          const totalSang = Number(s.total_sangrias ?? 0);
+                          const qtdIns = Number(s.qtd_inscricoes ?? 0);
+                          const temInformado = s.saldo_dinheiro_informado !== null && s.saldo_dinheiro_informado !== undefined;
+                          const temDivergencia = s.divergencia_dinheiro !== null && s.divergencia_dinheiro !== undefined;
+                          const div = temDivergencia ? Number(s.divergencia_dinheiro) : null;
+
                           return (
                             <tr key={s.id} className="hover:bg-white/5 transition">
                               <td className="py-3 px-4 font-semibold">{s.operador_nome || 'Operador'}</td>
@@ -5024,10 +5098,17 @@ export default function BalcaoPage() {
                                   {s.status}
                                 </span>
                               </td>
-                              <td className="py-3 px-4 text-right font-medium">{fmtMoeda(s.saldo_dinheiro_esperado || 0)}</td>
-                              <td className="py-3 px-4 text-right font-medium">{fmtMoeda(s.saldo_dinheiro_informado || 0)}</td>
-                              <td className={`py-3 px-4 text-right font-bold ${div < 0 ? 'text-red-400' : div > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                                {fmtMoeda(div)}
+                              <td className="py-3 px-4 text-center font-bold text-white/80">{qtdIns}</td>
+                              <td className="py-3 px-4 text-right font-medium text-white">{fmtMoeda(totalArrec)}</td>
+                              <td className="py-3 px-4 text-right font-medium text-red-400">{totalSang > 0 ? `-${fmtMoeda(totalSang)}` : 'R$ 0,00'}</td>
+                              <td className="py-3 px-4 text-right font-bold text-emerald-400">
+                                {fmtMoeda(saldoLiq)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-medium text-white/70">
+                                {temInformado ? fmtMoeda(s.saldo_dinheiro_informado) : <span className="text-white/40 italic">Não informado</span>}
+                              </td>
+                              <td className={`py-3 px-4 text-right font-bold ${div === null ? 'text-white/40 italic font-normal' : div < 0 ? 'text-red-400' : div > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                                {div !== null ? fmtMoeda(div) : 'Não apurada'}
                               </td>
                               <td className="py-3 px-4 text-center flex items-center justify-center gap-2">
                                 <button

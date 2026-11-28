@@ -7,11 +7,12 @@ export async function POST(
   { params }: { params: Promise<{ eventoId: string }> }
 ) {
   const { eventoId } = await params;
-  const { saldo_dinheiro_informado, observacoes } = await request.json();
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {}
 
-  if (saldo_dinheiro_informado === undefined || saldo_dinheiro_informado === null) {
-    return NextResponse.json({ error: 'Saldo em dinheiro informado é obrigatório.' }, { status: 400 });
-  }
+  const { saldo_dinheiro_informado, observacoes } = body;
 
   const supabase = createServerClient();
 
@@ -66,6 +67,9 @@ export async function POST(
     .eq('status', 'registrada');
 
   // Cálculos consolidados
+  // Considerar eventual saldo inicial registrado na sessão (ou 0 se não configurado)
+  const saldoInicial = Number((sessao as any).saldo_inicial || 0);
+
   let dinheiroRecebido = 0;
   let complementosEmDinheiro = 0;
 
@@ -90,10 +94,14 @@ export async function POST(
   }
 
   const totalSangrias = (sangrias || []).reduce((s, o) => s + Number(o.valor || 0), 0);
-  const saldoDinheiroEsperado = Math.max(0, (dinheiroRecebido + complementosEmDinheiro) - totalSangrias);
+  // Fórmula oficial: saldo inicial + recebimentos em dinheiro - sangrias e saídas
+  const saldoDinheiroEsperado = Math.max(0, (saldoInicial + dinheiroRecebido + complementosEmDinheiro) - totalSangrias);
 
-  const informadoVal = Number(saldo_dinheiro_informado);
-  const divergencia = informadoVal - saldoDinheiroEsperado;
+  // Ponto 1: Quando não houver conferência física, NÃO preencher automaticamente saldo informado nem divergência zero.
+  // Registrar como NULL no banco, preservando o saldo líquido calculado pelo sistema.
+  const temConferenciaManual = saldo_dinheiro_informado !== undefined && saldo_dinheiro_informado !== null && String(saldo_dinheiro_informado).trim() !== '';
+  const informadoVal = temConferenciaManual ? Number(saldo_dinheiro_informado) : null;
+  const divergencia = temConferenciaManual ? informadoVal! - saldoDinheiroEsperado : null;
 
   // 4. Fechar a sessão no banco
   const { data: sessaoFechada, error: updateErr } = await supabase
@@ -104,7 +112,7 @@ export async function POST(
       saldo_dinheiro_esperado: saldoDinheiroEsperado,
       saldo_dinheiro_informado: informadoVal,
       divergencia_dinheiro: divergencia,
-      observacoes: observacoes || null,
+      observacoes: observacoes ? String(observacoes).trim() : null,
       updated_at: new Date().toISOString()
     })
     .eq('id', sessao.id)
