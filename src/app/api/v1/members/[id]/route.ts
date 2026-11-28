@@ -90,7 +90,7 @@ export async function PUT(
     // Verificar se membro existe
     const { data: existing } = await supabase
       .from('members')
-      .select('id')
+      .select('id, cpf')
       .eq('id', id)
       .single()
 
@@ -99,6 +99,27 @@ export async function PUT(
         { error: 'Membro não encontrado' },
         { status: 404 }
       )
+    }
+
+    // Se o CPF informado for diferente do atual, verificar colisão com outros cadastros (inclusive normalizado)
+    const rawNovoCpf = normalizedBody.cpf ? String(normalizedBody.cpf).replace(/\D/g, '') : null;
+    const rawAtualCpf = existing.cpf ? String(existing.cpf).replace(/\D/g, '') : null;
+
+    if (rawNovoCpf && rawNovoCpf !== rawAtualCpf) {
+      const paddedNovoCpf = rawNovoCpf.padStart(11, '0');
+      const { data: conflito } = await supabase
+        .from('members')
+        .select('id, name, matricula')
+        .neq('id', id)
+        .or(`cpf.eq.${rawNovoCpf},cpf.eq.${paddedNovoCpf}`)
+        .limit(1)
+
+      if (conflito && conflito.length > 0) {
+        return NextResponse.json(
+          { error: `Já existe outro ministro (${conflito[0].name}, Matrícula: ${conflito[0].matricula || '-'}) cadastrado com este CPF.` },
+          { status: 400 }
+        )
+      }
     }
 
     const payload = {
@@ -213,8 +234,12 @@ export async function PUT(
 
 
     if (error) {
+      let friendlyError = error.message;
+      if (error.code === '23505' || error.message.includes('members_cpf_unique')) {
+        friendlyError = 'Já existe outro ministro cadastrado com este CPF. A alteração foi recusada para preservar a integridade cadastral.';
+      }
       return NextResponse.json(
-        { error: error.message },
+        { error: friendlyError },
         { status: 400 }
       )
     }
@@ -325,8 +350,12 @@ export async function DELETE(
       .eq('id', id)
 
     if (error) {
+      let friendlyError = error.message;
+      if (error.code === '23505' || error.message.includes('members_cpf_unique')) {
+        friendlyError = 'Já existe outro ministro cadastrado com este CPF. A alteração foi recusada para preservar a integridade cadastral.';
+      }
       return NextResponse.json(
-        { error: error.message },
+        { error: friendlyError },
         { status: 400 }
       )
     }

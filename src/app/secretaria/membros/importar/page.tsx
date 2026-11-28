@@ -14,7 +14,11 @@ export const dynamic = 'force-dynamic';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function normCpf(v: string) { return (v || '').replace(/\D/g, ''); }
+function normCpf(v: string) {
+  const digits = (v || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.length < 11 ? digits.padStart(11, '0') : digits.slice(0, 11);
+}
 
 const MONTH_ABBR: Record<string, string> = {
   jan:'01', feb:'02', mar:'03', apr:'04', may:'05', jun:'06',

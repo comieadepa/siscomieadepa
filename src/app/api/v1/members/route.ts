@@ -158,6 +158,29 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Normalizar CPF para 11 dígitos garantindo zeros à esquerda
+    let cpfFinal: string | null = null;
+    if (normalizedBody.cpf) {
+      const clean = String(normalizedBody.cpf).replace(/\D/g, '');
+      if (clean) {
+        cpfFinal = clean.length < 11 ? clean.padStart(11, '0') : clean.slice(0, 11);
+
+        // Prevenir duplicatas no cadastro mesmo se a variação for apenas zeros à esquerda
+        const { data: conflito } = await supabase
+          .from('members')
+          .select('id, name, matricula')
+          .or(`cpf.eq.${clean},cpf.eq.${cpfFinal}`)
+          .limit(1);
+
+        if (conflito && conflito.length > 0) {
+          return NextResponse.json(
+            { error: `Já existe outro ministro (${conflito[0].name}, Matrícula: ${conflito[0].matricula || '-'}) cadastrado com este CPF.` },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
     // Inserir membro
     const { data, error } = await supabase
       .from('members')
@@ -166,7 +189,7 @@ export async function POST(request: NextRequest) {
           name: normalizedBody.name,
           email: typeof normalizedBody.email === 'string' ? normalizedBody.email.toLowerCase() : normalizedBody.email || null,
           phone: normalizedBody.phone || null,
-          cpf: normalizedBody.cpf || null,
+          cpf: cpfFinal,
           // Aba Dados
           matricula: normalizedBody.matricula || null,
           unique_id: normalizedBody.unique_id || null,
@@ -266,7 +289,11 @@ export async function POST(request: NextRequest) {
       .select()
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 })
+      let friendlyError = error.message;
+      if (error.code === '23505' || error.message.includes('members_cpf_unique')) {
+        friendlyError = 'Já existe outro ministro cadastrado com este CPF. O cadastro foi recusado para evitar duplicidade.';
+      }
+      return NextResponse.json({ error: friendlyError }, { status: 400 })
     }
 
     void logDB({

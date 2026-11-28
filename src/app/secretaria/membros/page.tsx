@@ -1741,7 +1741,12 @@ useEffect(() => {
       };
 
       if (membroEditando) {
-        const payload: UpdateMemberRequest = payloadBase;
+        // Na edição de ministro, preserva estritamente o CPF já gravado para evitar violação de constraints únicas
+        const cpfOriginalMembro = onlyDigits(String(membroEditando.cpf || '')) || null;
+        const payload: UpdateMemberRequest = {
+          ...payloadBase,
+          cpf: cpfOriginalMembro,
+        };
         await updateMember(membroEditando.id, payload);
         await fetchMembers(1, 10000, undefined, { force: true });
         setNotification({
@@ -1775,10 +1780,14 @@ useEffect(() => {
       }
     } catch (e) {
       console.error('Erro ao salvar membro (API):', e);
+      let msgAmigavel = e instanceof Error ? e.message : 'Erro ao salvar membro';
+      if (msgAmigavel.includes('members_cpf_unique') || msgAmigavel.toLowerCase().includes('duplicate key value violates unique constraint')) {
+        msgAmigavel = 'Já existe outro ministro cadastrado com este CPF. Verifique os dados para evitar duplicidade.';
+      }
       setNotification({
         isOpen: true,
-        title: 'Erro',
-        message: e instanceof Error ? e.message : 'Erro ao salvar membro',
+        title: 'Erro ao Salvar',
+        message: msgAmigavel,
         type: 'error'
       });
       return;
@@ -3811,10 +3820,12 @@ useEffect(() => {
                             type="text"
                             placeholder="Somente Números"
                             value={dadosPessoais.cpf}
-                            onChange={(e) => setDadosPessoais({ ...dadosPessoais, cpf: formatCpf(e.target.value) })}
-                            disabled={false}
+                            onChange={(e) => !membroEditando && setDadosPessoais({ ...dadosPessoais, cpf: formatCpf(e.target.value) })}
+                            disabled={Boolean(membroEditando)}
                             className={`w-full px-3 py-2 border rounded-md text-sm focus:outline-none focus:ring-2 focus:border-transparent ${
-                              dadosPessoais.cpf && !validarCPF(dadosPessoais.cpf)
+                              membroEditando
+                                ? 'bg-gray-100 border-gray-300 text-gray-600 cursor-not-allowed'
+                                : dadosPessoais.cpf && !validarCPF(dadosPessoais.cpf)
                                 ? 'border-red-500 focus:ring-red-500'
                                 : 'border-gray-300 focus:ring-teal-500'
                             }`}
