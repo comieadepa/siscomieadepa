@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase-client';
 import PrintLetterhead from '@/components/print/PrintLetterhead';
+import { getEquipeSession } from '@/lib/equipe-session';
 
 // ─── Interfaces ───────────────────────────────────────────────
 interface Sessao {
@@ -52,6 +53,7 @@ export default function CaixaPrintPage() {
   const [eventoNome, setEventoNome] = useState<string | null>(null);
   const [sangrias, setSangrias] = useState<Sangria[]>([]);
   const [transacoes, setTransacoes] = useState<Transacao[]>([]);
+  const [erroPermissao, setErroPermissao] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -59,15 +61,24 @@ export default function CaixaPrintPage() {
 
     async function loadData() {
       try {
-        // 1. Carregar Sessão
-        const { data: sessaoData } = await supabase
-          .from('evento_caixa_sessoes')
-          .select('*')
-          .eq('id', sessaoId)
-          .single();
+        const session = getEquipeSession();
+        const equipeId = session?.eventoId === id ? session.equipeId : null;
+        const headers: Record<string, string> = {};
+        if (equipeId) {
+          headers['x-evento-equipe-id'] = equipeId;
+        }
 
-        if (sessaoData) {
-          setSessao(sessaoData as Sessao);
+        // 1. Validar autorização estrita via backend
+        const authRes = await fetch(`/api/eventos/${id}/caixa/historico?sessaoId=${sessaoId}`, { headers });
+        if (!authRes.ok) {
+          const errJson = await authRes.json().catch(() => ({}));
+          setErroPermissao(errJson.error || 'Acesso não autorizado para impressão desta sessão de caixa.');
+          setLoading(false);
+          return;
+        }
+        const histData = await authRes.json();
+        if (histData.sessao) {
+          setSessao(histData.sessao as Sessao);
         }
 
         // 2. Carregar Evento
@@ -98,13 +109,14 @@ export default function CaixaPrintPage() {
           .select('id, nome_inscrito, valor_pago, status_pagamento, forma_pagamento, created_at')
           .eq('caixa_sessao_id', sessaoId);
 
-        // 5. Carregar Complementos (Se houver tabela/campo para caixa_sessao_id em ordens)
-        // Como o caixa/resumo busca ordens_pagamento associadas ao caixa do operador, vamos buscar também:
+        // 5. Carregar Complementos e Parcelas de Pagamento Misto
         const { data: ordensData } = await supabase
           .from('evento_ordens_pagamento')
           .select(`
             id,
             valor,
+            tipo_ordem,
+            metadata,
             forma_pagamento,
             created_at,
             evento_inscricoes (
@@ -112,12 +124,18 @@ export default function CaixaPrintPage() {
             )
           `)
           .eq('caixa_sessao_id', sessaoId)
+          .in('tipo_ordem', ['complemento', 'pagamento_misto'])
           .eq('status', 'pago');
 
         const listTrans: Transacao[] = [];
 
         if (inscricoesData) {
           inscricoesData.forEach((i: any) => {
+            const forma = String(i.forma_pagamento || '').toLowerCase();
+            if (forma === 'misto') {
+              // As parcelas serão adicionadas via ordensData para detalhar cada meio de pagamento
+              return;
+            }
             if (i.status_pagamento === 'pago') {
               listTrans.push({
                 id: i.id,
@@ -144,13 +162,15 @@ export default function CaixaPrintPage() {
 
         if (ordensData) {
           ordensData.forEach((o: any) => {
+            const forma = String(o.metadata?.forma_pagamento || o.forma_pagamento || 'Presencial');
+            const ehMisto = o.tipo_ordem === 'pagamento_misto';
             listTrans.push({
               id: o.id,
               tipo: 'complemento',
-              descricao: 'Complemento de Pagamento',
+              descricao: ehMisto ? `Pagamento Parcial (${forma.toUpperCase()})` : 'Complemento de Pagamento',
               nome_inscrito: o.evento_inscricoes?.nome_inscrito || 'Inscrito',
               valor: Number(o.valor || 0),
-              forma_pagamento: o.forma_pagamento || 'Presencial',
+              forma_pagamento: forma,
               created_at: o.created_at
             });
           });
@@ -213,6 +233,24 @@ export default function CaixaPrintPage() {
     return (
       <div className="min-h-screen flex items-center justify-center font-sans">
         <p className="text-gray-500">Carregando fechamento de caixa...</p>
+      </div>
+    );
+  }
+
+  if (erroPermissao) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center font-sans p-6 text-center">
+        <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center text-2xl mb-3">
+          🚫
+        </div>
+        <h2 className="text-lg font-bold text-gray-900 mb-1">Acesso Restrito</h2>
+        <p className="text-sm text-gray-600 max-w-md mb-4">{erroPermissao}</p>
+        <button
+          onClick={() => window.close()}
+          className="px-4 py-2 text-xs font-semibold rounded-lg bg-gray-800 text-white hover:bg-gray-700"
+        >
+          Fechar Janela
+        </button>
       </div>
     );
   }

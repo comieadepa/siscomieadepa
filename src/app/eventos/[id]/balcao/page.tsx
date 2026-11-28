@@ -160,7 +160,7 @@ interface FormState {
   hosp_observacoes: string;
 }
 
-type BalcaoTab = 'nova' | 'inscritos' | 'caixa';
+type BalcaoTab = 'nova' | 'inscritos' | 'caixa' | 'historico-caixa';
 
 const FORM_VAZIO: FormState = {
   nome: '', cpf: '', email: '', whatsapp: '', sexo: '',
@@ -222,7 +222,24 @@ export default function BalcaoPage() {
   const [caixaSessao, setCaixaSessao] = useState<any | null>(null);
   const [caixaResumo, setCaixaResumo] = useState<any | null>(null);
   const [caixaTimeline, setCaixaTimeline] = useState<any[]>([]);
+
+  // ── Histórico Permanente de Caixas ─────────────────────────────────
+  const [historicoSessoes, setHistoricoSessoes] = useState<any[]>([]);
+  const [historicoLoading, setHistoricoLoading] = useState(false);
+  const [historicoIsAdmin, setHistoricoIsAdmin] = useState(false);
+  const [historicoOperadores, setHistoricoOperadores] = useState<any[]>([]);
+  const [historicoFiltroOperador, setHistoricoFiltroOperador] = useState('');
+  const [historicoFiltroDataInicio, setHistoricoFiltroDataInicio] = useState('');
+  const [historicoFiltroDataFim, setHistoricoFiltroDataFim] = useState('');
+  const [sessaoDetalheSel, setSessaoDetalheSel] = useState<any | null>(null);
+  const [sessaoDetalheLoading, setSessaoDetalheLoading] = useState(false);
+  const [ultimoFechamentoDemonstrativo, setUltimoFechamentoDemonstrativo] = useState<any | null>(null);
   const [carregandoCaixa, setCarregandoCaixa] = useState(true);
+
+  // ── Estado do Pagamento Misto ─────────────────────────────
+  const [mistoDinheiro, setMistoDinheiro] = useState('');
+  const [mistoPix, setMistoPix] = useState('');
+  const [mistoCartao, setMistoCartao] = useState('');
 
   // ── Estado do Registro de Sangria ─────────────────────────
   const [modalSangriaAberto, setModalSangriaAberto] = useState(false);
@@ -715,6 +732,67 @@ export default function BalcaoPage() {
     }
   }, [id]);
 
+  const carregarHistoricoCaixas = useCallback(async () => {
+    if (!id) return;
+    setHistoricoLoading(true);
+    try {
+      const session = getEquipeSession();
+      const equipeId = session?.eventoId === id ? session.equipeId : null;
+      const headers: Record<string, string> = {};
+      if (equipeId) {
+        headers['x-evento-equipe-id'] = equipeId;
+      }
+
+      const params = new URLSearchParams();
+      if (historicoFiltroOperador) params.set('operadorId', historicoFiltroOperador);
+      if (historicoFiltroDataInicio) params.set('dataInicio', historicoFiltroDataInicio);
+      if (historicoFiltroDataFim) params.set('dataFim', historicoFiltroDataFim);
+
+      const res = await fetch(`/api/eventos/${id}/caixa/historico?${params.toString()}`, { headers });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok) {
+          setHistoricoSessoes(json.sessoes || []);
+          setHistoricoIsAdmin(!!json.isAdmin);
+          if (json.operadoresDisponiveis) {
+            setHistoricoOperadores(json.operadoresDisponiveis);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Erro ao carregar histórico de caixas:', err);
+    } finally {
+      setHistoricoLoading(false);
+    }
+  }, [id, historicoFiltroOperador, historicoFiltroDataInicio, historicoFiltroDataFim]);
+
+  const carregarDetalhesSessao = useCallback(async (sessaoId: string) => {
+    if (!id || !sessaoId) return;
+    setSessaoDetalheLoading(true);
+    try {
+      const session = getEquipeSession();
+      const equipeId = session?.eventoId === id ? session.equipeId : null;
+      const headers: Record<string, string> = {};
+      if (equipeId) {
+        headers['x-evento-equipe-id'] = equipeId;
+      }
+
+      const res = await fetch(`/api/eventos/${id}/caixa/historico?sessaoId=${sessaoId}`, { headers });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok) {
+          setSessaoDetalheSel(json);
+        } else {
+          alert(json.error || 'Erro ao carregar detalhamento do caixa.');
+        }
+      }
+    } catch (err) {
+      console.error('Erro ao carregar detalhe da sessão:', err);
+    } finally {
+      setSessaoDetalheLoading(false);
+    }
+  }, [id]);
+
   // ── Cancelar movimentação do caixa ─────────────────────────────────
   const executarCancelamentoMovimentacao = async () => {
     if (!cancelMovItem || !id) return;
@@ -872,7 +950,15 @@ export default function BalcaoPage() {
       // Abrir em nova aba para impressão
       window.open(`/eventos/${id}/caixa/${caixaSessao.id}/print`, '_blank');
 
-      // Limpar estados locais
+      // Guardar demonstrativo imediato do fechamento realizado para visualização contínua
+      setUltimoFechamentoDemonstrativo({
+        sessao: data.sessao || caixaSessao,
+        resumo: caixaResumo,
+        timeline: caixaTimeline,
+        dataFechamento: new Date().toISOString(),
+      });
+
+      // Limpar estados locais da sessão ativa
       setCaixaSessao(null);
       setCaixaResumo(null);
       setCaixaTimeline([]);
@@ -880,7 +966,8 @@ export default function BalcaoPage() {
       setSaldoInformado('');
       setObsFechamento('');
 
-      // Recarregar para restabelecer fluxo inicial
+      // Recarregar histórico de caixas
+      carregarHistoricoCaixas();
       carregarCaixaDados();
 
     } catch (err: any) {
@@ -1063,6 +1150,9 @@ export default function BalcaoPage() {
     setHospEsposa({ ...HOSP_ESPOSA_VAZIO });
     setInscricaoSalva(null);
     setAsaasData(null);
+    setMistoDinheiro('');
+    setMistoPix('');
+    setMistoCartao('');
     // Se há só um tipo, pré-selecionar (somente quando evento usa tipos)
     if (evento?.usar_tipos_inscricao && tipos.length === 1) setForm(f => ({ ...f, tipo_id: tipos[0].id }));
     if (options?.focoCpf !== false) {
@@ -1646,6 +1736,23 @@ export default function BalcaoPage() {
       setErroSave('Selecione um tipo de inscrição.');
       return;
     }
+
+    if (form.forma_pagamento === 'misto' && valorFinal > 0) {
+      const vDin = Math.round(Number(mistoDinheiro || 0) * 100) / 100;
+      const vPix = Math.round(Number(mistoPix || 0) * 100) / 100;
+      const vCard = Math.round(Number(mistoCartao || 0) * 100) / 100;
+      const parcelas = [vDin, vPix, vCard].filter(v => v > 0);
+      if (parcelas.length < 2) {
+        setErroSave('O pagamento misto exige a distribuição entre ao menos 2 formas de pagamento.');
+        return;
+      }
+      const soma = Math.round((vDin + vPix + vCard) * 100);
+      const esperado = Math.round(valorFinal * 100);
+      if (soma !== esperado) {
+        setErroSave(`A soma das formas de pagamento (R$ ${(soma / 100).toFixed(2)}) não confere com o total devido (R$ ${(esperado / 100).toFixed(2)}).`);
+        return;
+      }
+    }
     setErroSave(null);
     setSalvando(true);
 
@@ -1680,6 +1787,11 @@ export default function BalcaoPage() {
         desconto_valor:   form.tipo_id === 'equipe_apoio' ? 0 : (descontoAutorizacao?.status === 'autorizado' ? descontoAutorizacao.valor_desconto : cupomDesconto),
         valor_final:      form.tipo_id === 'equipe_apoio' ? 0 : valorFinal,
         forma_pagamento:  form.tipo_id === 'equipe_apoio' ? 'isento' : (isGratuito ? 'isento' : form.forma_pagamento),
+        pagamento_misto_detalhe: form.forma_pagamento === 'misto' ? {
+          dinheiro: Number(mistoDinheiro || 0),
+          pix: Number(mistoPix || 0),
+          cartao: Number(mistoCartao || 0),
+        } : undefined,
         observacoes:      form.tipo_id === 'equipe_apoio'
           ? `[Equipe: ${equipeApoioSelecionada}] ${form.observacoes.trim()}`.trim()
           : (form.observacoes.trim() || undefined),
@@ -1773,6 +1885,9 @@ export default function BalcaoPage() {
         });
       } else {
         setAsaasData(null);
+    setMistoDinheiro('');
+    setMistoPix('');
+    setMistoCartao('');
       }
 
       if (json.asaasError) {
@@ -2361,6 +2476,11 @@ export default function BalcaoPage() {
   function trocarAba(tab: BalcaoTab) {
     setActiveTab(tab);
     setInscricaoSalva(null);
+    if (tab === 'caixa') {
+      carregarCaixaDados();
+    } else if (tab === 'historico-caixa') {
+      carregarHistoricoCaixas();
+    }
   }
 
   function verNaListaInscritos() {
@@ -2483,6 +2603,17 @@ export default function BalcaoPage() {
               }`}
             >
               💵 Meu Caixa
+            </button>
+            <button
+              type="button"
+              onClick={() => trocarAba('historico-caixa')}
+              className={`px-4 py-2 rounded-xl text-sm font-bold transition whitespace-nowrap flex-shrink-0 ${
+                activeTab === 'historico-caixa'
+                  ? 'bg-[#F39C12] text-[#0D2B4E]'
+                  : 'bg-white/10 text-white/70 hover:bg-white/20'
+              }`}
+            >
+              📋 Histórico de Caixas
             </button>
             {/* ── Equipe Rápida ── */}
             <button
@@ -3542,6 +3673,7 @@ export default function BalcaoPage() {
                   { id: 'dinheiro',     label: '💵 Dinheiro'  },
                   { id: 'pix_manual',   label: '📱 PIX Manual' },
                   { id: 'cartao',       label: '💳 Cartão'    },
+                  { id: 'misto',        label: '⚖️ Pagamento Misto' },
                   { id: 'asaas',        label: '🔗 ASAAS'     },
                 ].map(op => (
                   <button
@@ -3558,6 +3690,86 @@ export default function BalcaoPage() {
                   </button>
                 ))}
               </div>
+
+              {/* Formulário de Distribuição do Pagamento Misto */}
+              {form.forma_pagamento === 'misto' && (() => {
+                const vDin = Math.round(Number(mistoDinheiro || 0) * 100) / 100;
+                const vPix = Math.round(Number(mistoPix || 0) * 100) / 100;
+                const vCard = Math.round(Number(mistoCartao || 0) * 100) / 100;
+                const totalDistribuido = Math.round((vDin + vPix + vCard) * 100) / 100;
+                const diferenca = Math.round((valorFinal - totalDistribuido) * 100) / 100;
+                const conferido = diferenca === 0 && [vDin, vPix, vCard].filter(v => v > 0).length >= 2;
+
+                return (
+                  <div className="bg-[#0D2B4E] border border-white/15 rounded-xl p-4 mb-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                      <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                        ⚖️ Distribuição das Formas de Pagamento
+                      </span>
+                      <div className="flex items-center gap-3 text-xs">
+                        <span className="text-white/60">Total Devido: <strong className="text-white">{fmtMoeda(valorFinal)}</strong></span>
+                        <span className="text-white/60">Distribuído: <strong className={conferido ? 'text-emerald-400' : 'text-amber-400'}>{fmtMoeda(totalDistribuido)}</strong></span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] text-white/70 mb-1 font-semibold uppercase">💵 Dinheiro (R$)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={mistoDinheiro}
+                          onChange={(e) => setMistoDinheiro(e.target.value)}
+                          placeholder="0,00"
+                          className="w-full bg-[#1a3050] border border-white/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#F39C12]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-white/70 mb-1 font-semibold uppercase">📱 PIX Presencial (R$)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={mistoPix}
+                          onChange={(e) => setMistoPix(e.target.value)}
+                          placeholder="0,00"
+                          className="w-full bg-[#1a3050] border border-white/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#F39C12]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-white/70 mb-1 font-semibold uppercase">💳 Cartão Crédito/Débito (R$)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={mistoCartao}
+                          onChange={(e) => setMistoCartao(e.target.value)}
+                          placeholder="0,00"
+                          className="w-full bg-[#1a3050] border border-white/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#F39C12]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-1">
+                      {conferido ? (
+                        <div className="bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between">
+                          <span>✓ Soma exata conferida ({fmtMoeda(totalDistribuido)}). Pronto para efetivar.</span>
+                        </div>
+                      ) : diferenca > 0 ? (
+                        <div className="bg-amber-500/15 border border-amber-500/30 text-amber-300 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between">
+                          <span>⚠️ Faltam distribuir {fmtMoeda(diferenca)} para completar o total.</span>
+                          <span className="text-[11px] text-white/50">Mínimo 2 formas positivas</span>
+                        </div>
+                      ) : (
+                        <div className="bg-red-500/15 border border-red-500/30 text-red-300 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between">
+                          <span>✕ Valor distribuído excede o total devido em {fmtMoeda(Math.abs(diferenca))}.</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
               {form.forma_pagamento === 'asaas' && (
                 <p className="text-xs text-[#F39C12]/80 bg-[#F39C12]/10 rounded-lg px-3 py-2">
                   ⚡ Será gerada cobrança ASAAS. O link de pagamento aparecerá na confirmação.
@@ -3616,7 +3828,20 @@ export default function BalcaoPage() {
                 id="btn-confirmar"
                 type="button"
                 onClick={salvar}
-                disabled={salvando || !form.nome.trim() || !form.supervisao_id || temDescontoPendente}
+                disabled={
+                  salvando ||
+                  !form.nome.trim() ||
+                  !form.supervisao_id ||
+                  temDescontoPendente ||
+                  (form.forma_pagamento === 'misto' && valorFinal > 0 && (
+                    Math.round((
+                      (Math.round(Number(mistoDinheiro || 0) * 100) / 100) +
+                      (Math.round(Number(mistoPix || 0) * 100) / 100) +
+                      (Math.round(Number(mistoCartao || 0) * 100) / 100)
+                    ) * 100) !== Math.round(valorFinal * 100) ||
+                    [Number(mistoDinheiro || 0), Number(mistoPix || 0), Number(mistoCartao || 0)].filter(v => v > 0).length < 2
+                  ))
+                }
                 className="flex-1 sm:flex-none bg-emerald-500 hover:bg-emerald-400 active:scale-95 disabled:opacity-40 text-white font-black px-8 py-3.5 rounded-xl text-base transition"
                 title="Ctrl+Enter"
               >
@@ -4180,7 +4405,60 @@ export default function BalcaoPage() {
             </div>
           )}
 
-          {activeTab === 'caixa' && !carregandoCaixa && (
+          {activeTab === 'caixa' && !carregandoCaixa && !caixaSessao && (
+            <div className="bg-[#1a3050] border border-white/10 rounded-2xl p-8 text-center text-white space-y-4">
+              <div className="w-16 h-16 bg-white/10 rounded-full flex items-center justify-center mx-auto text-3xl">
+                🔒
+              </div>
+              <h2 className="text-xl font-bold">Nenhuma Sessão de Caixa Aberta</h2>
+              <p className="text-white/60 max-w-md mx-auto text-sm">
+                Seu caixa anterior foi fechado ou você ainda não iniciou operações financeiras presenciais hoje.
+              </p>
+              {ultimoFechamentoDemonstrativo && (
+                <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-xl p-5 max-w-lg mx-auto text-left space-y-3">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <span className="font-bold text-emerald-400 text-sm">✓ Demonstrativo do Último Fechamento</span>
+                    <span className="text-xs text-white/50">{new Date(ultimoFechamentoDemonstrativo.dataFechamento).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-white/50">Total Recebido:</span>
+                      <p className="font-bold text-white text-sm">{fmtMoeda(ultimoFechamentoDemonstrativo.resumo?.totalRecebido || 0)}</p>
+                    </div>
+                    <div>
+                      <span className="text-white/50">Saldo em Dinheiro:</span>
+                      <p className="font-bold text-emerald-400 text-sm">{fmtMoeda(ultimoFechamentoDemonstrativo.resumo?.saldoEsperadoDinheiro || 0)}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => window.open(`/eventos/${id}/caixa/${ultimoFechamentoDemonstrativo.sessao?.id}/print`, '_blank')}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5"
+                  >
+                    🖨️ Reemitir Comprovante de Fechamento
+                  </button>
+                </div>
+              )}
+              <div className="flex flex-wrap justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => trocarAba('historico-caixa')}
+                  className="bg-[#F39C12] text-[#0D2B4E] hover:bg-[#e08e0b] px-5 py-2.5 rounded-xl font-bold text-sm transition"
+                >
+                  📋 Consultar Histórico de Caixas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => trocarAba('nova')}
+                  className="bg-white/10 hover:bg-white/20 text-white px-5 py-2.5 rounded-xl font-bold text-sm transition"
+                >
+                  📝 Ir para Nova Inscrição
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'caixa' && !carregandoCaixa && caixaSessao && (
             <div className="space-y-6 text-white">
               <style dangerouslySetInnerHTML={{__html: `
                 @media print {
@@ -4638,6 +4916,274 @@ export default function BalcaoPage() {
                         </button>
                       </div>
                     </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ────────────────── ABA: HISTÓRICO DE CAIXAS ────────────────── */}
+          {activeTab === 'historico-caixa' && (
+            <div className="space-y-6 text-white">
+              {/* Barra de Filtros */}
+              <div className="bg-[#1a3050] border border-white/10 rounded-2xl p-5 flex flex-wrap gap-4 items-end justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                    📋 Histórico de Caixas Encerrados
+                  </h2>
+                  <p className="text-xs text-white/50">
+                    {historicoIsAdmin
+                      ? 'Visão Administrativa: Todos os caixas do evento com reimpressão e auditoria nominal.'
+                      : 'Suas sessões de caixa anteriores, demonstrativos e reimpressões.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-3 items-center">
+                  {historicoIsAdmin && historicoOperadores.length > 0 && (
+                    <div>
+                      <label className="block text-[11px] text-white/60 mb-1 font-semibold uppercase">Operador</label>
+                      <select
+                        value={historicoFiltroOperador}
+                        onChange={(e) => setHistoricoFiltroOperador(e.target.value)}
+                        className="bg-[#0D2B4E] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-[#F39C12]"
+                      >
+                        <option value="">Todos os Operadores</option>
+                        {historicoOperadores.map((op: any) => (
+                          <option key={op.id} value={op.id}>
+                            {op.nome || op.email}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] text-white/60 mb-1 font-semibold uppercase">Data Início</label>
+                    <input
+                      type="date"
+                      value={historicoFiltroDataInicio}
+                      onChange={(e) => setHistoricoFiltroDataInicio(e.target.value)}
+                      className="bg-[#0D2B4E] border border-white/20 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-[#F39C12]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-white/60 mb-1 font-semibold uppercase">Data Fim</label>
+                    <input
+                      type="date"
+                      value={historicoFiltroDataFim}
+                      onChange={(e) => setHistoricoFiltroDataFim(e.target.value)}
+                      className="bg-[#0D2B4E] border border-white/20 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-[#F39C12]"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={carregarHistoricoCaixas}
+                    disabled={historicoLoading}
+                    className="bg-[#F39C12] text-[#0D2B4E] hover:bg-[#e08e0b] px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 self-end"
+                  >
+                    {historicoLoading ? 'Carregando...' : '🔍 Filtrar'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Tabela de Sessões */}
+              <div className="bg-[#1a3050] border border-white/10 rounded-2xl overflow-hidden">
+                {historicoLoading ? (
+                  <div className="p-8 text-center text-white/50 text-sm">Carregando histórico de caixas...</div>
+                ) : historicoSessoes.length === 0 ? (
+                  <div className="p-8 text-center text-white/40 text-sm">Nenhum caixa encontrado para os filtros selecionados.</div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-white/5 text-white/60 uppercase font-semibold border-b border-white/10">
+                        <tr>
+                          <th className="py-3 px-4">Operador</th>
+                          <th className="py-3 px-4">Abertura</th>
+                          <th className="py-3 px-4">Fechamento</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Esperado (Dinheiro)</th>
+                          <th className="py-3 px-4 text-right">Informado</th>
+                          <th className="py-3 px-4 text-right">Divergência</th>
+                          <th className="py-3 px-4 text-center">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/10 text-white/90">
+                        {historicoSessoes.map((s: any) => {
+                          const div = Number(s.divergencia_dinheiro || 0);
+                          return (
+                            <tr key={s.id} className="hover:bg-white/5 transition">
+                              <td className="py-3 px-4 font-semibold">{s.operador_nome || 'Operador'}</td>
+                              <td className="py-3 px-4">{new Date(s.data_abertura).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</td>
+                              <td className="py-3 px-4">
+                                {s.data_fechamento ? new Date(s.data_fechamento).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '-'}
+                              </td>
+                              <td className="py-3 px-4">
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${s.status === 'aberto' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-white/10 text-white/60'}`}>
+                                  {s.status}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right font-medium">{fmtMoeda(s.saldo_dinheiro_esperado || 0)}</td>
+                              <td className="py-3 px-4 text-right font-medium">{fmtMoeda(s.saldo_dinheiro_informado || 0)}</td>
+                              <td className={`py-3 px-4 text-right font-bold ${div < 0 ? 'text-red-400' : div > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                                {fmtMoeda(div)}
+                              </td>
+                              <td className="py-3 px-4 text-center flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={sessaoDetalheLoading}
+                                  onClick={() => carregarDetalhesSessao(s.id)}
+                                  className="bg-white/10 hover:bg-white/20 text-white px-2.5 py-1 rounded text-[11px] font-semibold transition"
+                                >
+                                  {sessaoDetalheLoading ? '...' : '👁️ Detalhar'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => window.open(`/eventos/${id}/caixa/${s.id}/print`, '_blank')}
+                                  className="bg-[#F39C12]/20 hover:bg-[#F39C12]/30 text-[#F39C12] border border-[#F39C12]/40 px-2.5 py-1 rounded text-[11px] font-bold transition"
+                                >
+                                  🖨️ Imprimir
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal de Detalhamento Nominal da Sessão */}
+              {sessaoDetalheSel && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+                  <div className="bg-[#0D2B4E] border border-white/20 w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden relative">
+                    <div className="p-5 border-b border-white/10 flex items-center justify-between">
+                      <div>
+                        <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                          📊 Demonstrativo Nominal de Caixa
+                        </h3>
+                        <p className="text-xs text-white/60">
+                          Operador: <span className="text-white font-semibold">{sessaoDetalheSel.sessao?.operador_nome}</span> • Abertura: {new Date(sessaoDetalheSel.sessao?.data_abertura).toLocaleString('pt-BR')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => window.open(`/eventos/${id}/caixa/${sessaoDetalheSel.sessao?.id}/print`, '_blank')}
+                          className="bg-[#F39C12] text-[#0D2B4E] px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1"
+                        >
+                          🖨️ Reemitir Impressão
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSessaoDetalheSel(null)}
+                          className="text-white/60 hover:text-white text-xl px-2"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="p-5 overflow-y-auto space-y-5 flex-1">
+                      {/* Cards de Resumo */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                        <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                          <span className="text-white/50 block">Total Recebido</span>
+                          <span className="text-base font-bold text-white mt-1 block">{fmtMoeda(sessaoDetalheSel.totais?.totalRecebido || 0)}</span>
+                        </div>
+                        <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                          <span className="text-white/50 block">Em Dinheiro</span>
+                          <span className="text-base font-bold text-emerald-400 mt-1 block">{fmtMoeda(sessaoDetalheSel.totais?.totalDinheiro || 0)}</span>
+                        </div>
+                        <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                          <span className="text-white/50 block">PIX</span>
+                          <span className="text-base font-bold text-white mt-1 block">{fmtMoeda(sessaoDetalheSel.totais?.totalPix || 0)}</span>
+                        </div>
+                        <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                          <span className="text-white/50 block">Cartão</span>
+                          <span className="text-base font-bold text-white mt-1 block">{fmtMoeda(sessaoDetalheSel.totais?.totalCartao || 0)}</span>
+                        </div>
+                      </div>
+
+                      {/* Tabela de Inscrições Nominais */}
+                      <div>
+                        <h4 className="text-xs font-bold text-white/70 uppercase tracking-wider mb-2">
+                          Inscrições Efetivadas ({sessaoDetalheSel.inscricoes?.length || 0})
+                        </h4>
+                        <div className="border border-white/10 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-white/5 text-white/60 uppercase font-semibold">
+                              <tr>
+                                <th className="py-2 px-3">Nome / CPF</th>
+                                <th className="py-2 px-3">Modalidade</th>
+                                <th className="py-2 px-3">Forma</th>
+                                <th className="py-2 px-3 text-right">Original</th>
+                                <th className="py-2 px-3 text-right">Desconto</th>
+                                <th className="py-2 px-3 text-right">Pago</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/10 text-white/80">
+                              {(sessaoDetalheSel.inscricoes || []).map((ins: any) => (
+                                <tr key={ins.id} className="hover:bg-white/5">
+                                  <td className="py-2 px-3">
+                                    <span className="font-semibold block text-white">{ins.nome_inscrito}</span>
+                                    <span className="text-[10px] text-white/40">{ins.cpf || '-'}</span>
+                                  </td>
+                                  <td className="py-2 px-3">{ins.tipo_inscricao || '-'}</td>
+                                  <td className="py-2 px-3 uppercase text-[10px]">{ins.forma_pagamento || ins.status_pagamento}</td>
+                                  <td className="py-2 px-3 text-right">{fmtMoeda(ins.valor_original || 0)}</td>
+                                  <td className="py-2 px-3 text-right text-amber-400">{Number(ins.desconto_valor || 0) > 0 ? `-${fmtMoeda(ins.desconto_valor)}` : '-'}</td>
+                                  <td className="py-2 px-3 text-right font-bold text-emerald-400">{fmtMoeda(ins.valor_pago || 0)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Sangrias da Sessão se houver */}
+                      {sessaoDetalheSel.sangrias?.length > 0 && (
+                        <div>
+                          <h4 className="text-xs font-bold text-red-400 uppercase tracking-wider mb-2">
+                            Sangrias Registradas ({sessaoDetalheSel.sangrias.length})
+                          </h4>
+                          <div className="border border-white/10 rounded-xl overflow-hidden">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-white/5 text-white/60 uppercase font-semibold">
+                                <tr>
+                                  <th className="py-2 px-3">Horário</th>
+                                  <th className="py-2 px-3">Retirado Por</th>
+                                  <th className="py-2 px-3">Recebido Por</th>
+                                  <th className="py-2 px-3 text-right">Valor</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-white/10 text-white/80">
+                                {sessaoDetalheSel.sangrias.map((sg: any) => (
+                                  <tr key={sg.id}>
+                                    <td className="py-2 px-3">{new Date(sg.created_at).toLocaleTimeString('pt-BR')}</td>
+                                    <td className="py-2 px-3">{sg.retirado_por || '-'}</td>
+                                    <td className="py-2 px-3">{sg.recebido_por || '-'}</td>
+                                    <td className="py-2 px-3 text-right font-bold text-red-400">-{fmtMoeda(sg.valor)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-4 border-t border-white/10 bg-black/20 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setSessaoDetalheSel(null)}
+                        className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-xl text-xs font-bold transition"
+                      >
+                        Fechar Visualização
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

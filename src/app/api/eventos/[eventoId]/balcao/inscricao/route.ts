@@ -254,6 +254,7 @@ export async function POST(
       esposa,
       participantes,
       visitante,
+      pagamento_misto_detalhe,
     } = body;
 
     const hospPossuiComorbidade = !!(body as any).hosp_possui_comorbidade;
@@ -389,7 +390,47 @@ export async function POST(
     }
     let isGratuito = tipoNome === 'Equipe de Apoio' || vFinal <= 0 || formaStr === 'isento' || formaStr === 'equipe_apoio';
     let isAsaas = formaStr === 'asaas' && !isGratuito;
+    let isMisto = formaStr === 'misto' && !isGratuito;
     let isPresencial = !isAsaas && !isGratuito;
+
+    // ── Validação Rigorosa de Pagamento Misto Presencial ──
+    const parcelasMistas: { forma: 'dinheiro' | 'pix' | 'cartao'; valor: number }[] = [];
+    if (isMisto) {
+      if (vFinal <= 0) {
+        return NextResponse.json({ error: 'Pagamento misto não é aplicável a inscrições gratuitas.' }, { status: 400 });
+      }
+      if (!pagamento_misto_detalhe || typeof pagamento_misto_detalhe !== 'object') {
+        return NextResponse.json({ error: 'Detalhamento do pagamento misto é obrigatório.' }, { status: 400 });
+      }
+
+      const pDet = pagamento_misto_detalhe as Record<string, unknown>;
+      const vDinheiro = Math.round(Number(pDet.dinheiro || 0) * 100) / 100;
+      const vPix = Math.round(Number(pDet.pix || 0) * 100) / 100;
+      const vCartao = Math.round(Number(pDet.cartao || 0) * 100) / 100;
+
+      if (vDinheiro < 0 || vPix < 0 || vCartao < 0) {
+        return NextResponse.json({ error: 'Os valores do pagamento misto não podem ser negativos.' }, { status: 400 });
+      }
+
+      if (vDinheiro > 0) parcelasMistas.push({ forma: 'dinheiro', valor: vDinheiro });
+      if (vPix > 0) parcelasMistas.push({ forma: 'pix', valor: vPix });
+      if (vCartao > 0) parcelasMistas.push({ forma: 'cartao', valor: vCartao });
+
+      if (parcelasMistas.length < 2) {
+        return NextResponse.json({
+          error: 'O pagamento misto exige ao menos 2 formas de pagamento distintas com valores positivos.',
+        }, { status: 400 });
+      }
+
+      const somaCentavos = Math.round((vDinheiro + vPix + vCartao) * 100);
+      const esperadoCentavos = Math.round(vFinal * 100);
+      if (somaCentavos !== esperadoCentavos) {
+        return NextResponse.json({
+          error: `A soma das parcelas mistas (R$ ${(somaCentavos / 100).toFixed(2)}) não corresponde ao valor devido (R$ ${(esperadoCentavos / 100).toFixed(2)}).`,
+        }, { status: 400 });
+      }
+    }
+
     let statusPag: 'isento' | 'pendente' | 'pago' = 'pendente';
     let formaPagSalva: string | null = null;
     const recalcularPagamento = () => {
@@ -399,6 +440,7 @@ export async function POST(
       formaPagSalva = isGratuito ? (tipoNome === 'Equipe de Apoio' ? 'isento' : (formaStr === 'equipe_apoio' ? 'equipe_apoio' : null))
         : formaStr === 'pix_manual' ? 'pix'
         : formaStr === 'asaas' ? 'pix'
+        : formaStr === 'misto' ? 'misto'
         : formaStr;
     };
     recalcularPagamento();
@@ -1429,6 +1471,30 @@ export async function POST(
 
       const [insPastor, insEsposa] = insRows as { id: string }[];
 
+      // Se for Pagamento Misto no lote casal, registrar as parcelas presenciais em evento_ordens_pagamento
+      if (isMisto && parcelasMistas.length > 0) {
+        const ordensCasalPayload = parcelasMistas.map(p => ({
+          evento_id: eventoId,
+          inscricao_id: insPastor.id,
+          lote_id: lote2.id,
+          tipo_ordem: 'pagamento_misto',
+          valor: p.valor,
+          status: 'pago',
+          paid_at: new Date().toISOString(),
+          forma_pagamento: p.forma,
+          descricao: `Pagamento misto balcão (casal): ${p.forma.toUpperCase()} - ${String(nome_inscrito).trim()}`,
+          metadata: {
+            forma_pagamento: p.forma,
+            caixa_sessao_id: caixaSessaoId,
+            operador_id: operadorId,
+            operador_nome: dbOperadorNome,
+            origem: 'balcao',
+          },
+        }));
+
+        await supabase.from('evento_ordens_pagamento').insert(ordensCasalPayload);
+      }
+
       await Promise.all([
         sincronizarFichaMembroPorInscricao(supabase, {
           cpf: cpfLimpo,
@@ -1551,6 +1617,42 @@ export async function POST(
     }
 
     const inscricaoId = (inscricao as any).id as string;
+
+    // Se for Pagamento Misto, registrar as parcelas presenciais em evento_ordens_pagamento
+    if (isMisto && parcelasMistas.length > 0) {
+      const ordensPayload = parcelasMistas.map(p => ({
+        evento_id: eventoId,
+        inscricao_id: inscricaoId,
+        lote_id: null,
+        tipo_ordem: 'pagamento_misto',
+        valor: p.valor,
+        status: 'pago',
+        paid_at: new Date().toISOString(),
+        forma_pagamento: p.forma,
+        descricao: `Pagamento misto balcão: ${p.forma.toUpperCase()} - ${String(nome_inscrito).trim()}`,
+        metadata: {
+          forma_pagamento: p.forma,
+          caixa_sessao_id: caixaSessaoId,
+          operador_id: operadorId,
+          operador_nome: dbOperadorNome,
+          origem: 'balcao',
+        },
+      }));
+
+      const { error: ordErr } = await supabase
+        .from('evento_ordens_pagamento')
+        .insert(ordensPayload);
+
+      if (ordErr) {
+        console.error('[BALCAO] Erro ao registrar parcelas de pagamento misto:', ordErr);
+        // Em caso de falha de ordens, reverte a inscrição para evitar estado inconsistente
+        await supabase.from('evento_inscricoes').delete().eq('id', inscricaoId);
+        return NextResponse.json({
+          error: 'Falha ao registrar parcelas do pagamento misto. Operação revertida.',
+          details: ordErr.message,
+        }, { status: 500 });
+      }
+    }
 
     // Vincular atomicamente o desconto utilizado à inscrição definitiva
     if (autorizacaoDescontoObj?.id) {

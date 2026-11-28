@@ -48,13 +48,14 @@ export async function POST(
     .from('evento_ordens_pagamento')
     .select(`
       valor,
+      tipo_ordem,
       metadata,
       evento_inscricoes!inner (
         caixa_sessao_id
       )
     `)
     .eq('evento_id', eventoId)
-    .eq('tipo_ordem', 'complemento')
+    .in('tipo_ordem', ['complemento', 'pagamento_misto'])
     .eq('status', 'pago')
     .eq('evento_inscricoes.caixa_sessao_id', sessao.id);
 
@@ -72,6 +73,7 @@ export async function POST(
     inscricoes.forEach((ins: any) => {
       const forma = String(ins.forma_pagamento || '').toLowerCase();
       const status = String(ins.status_pagamento || '').toLowerCase();
+      // Se for pagamento misto, a parcela em dinheiro é computada via ordens_pagamento
       if (status === 'pago' && forma === 'dinheiro') {
         dinheiroRecebido += Number(ins.valor_pago || 0);
       }

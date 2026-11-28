@@ -142,13 +142,14 @@ export async function GET(
 
   const inscList = inscricoes || [];
 
-  // 4. Buscar complementos de pagamento relacionados a inscrições desta sessão de caixa
+  // 4. Buscar complementos e parcelas de pagamento misto relacionados a inscrições desta sessão de caixa
   const { data: ordens } = await supabase
     .from('evento_ordens_pagamento')
     .select(`
       id,
       valor,
       status,
+      tipo_ordem,
       paid_at,
       created_at,
       metadata,
@@ -159,7 +160,7 @@ export async function GET(
       )
     `)
     .eq('evento_id', eventoId)
-    .eq('tipo_ordem', 'complemento')
+    .in('tipo_ordem', ['complemento', 'pagamento_misto'])
     .eq('status', 'pago')
     .eq('evento_inscricoes.caixa_sessao_id', sessao.id);
 
@@ -190,6 +191,9 @@ export async function GET(
     if (status === 'isento') {
       cortesiasQtd += 1;
       cortesiasValor += valor;
+    } else if (forma === 'misto') {
+      // O valor de inscrições com pagamento misto é computado pelas parcelas em evento_ordens_pagamento
+      // evitando qualquer dupla contagem.
     } else {
       if (forma === 'dinheiro') {
         dinheiroRecebido += valor;
@@ -201,16 +205,25 @@ export async function GET(
     }
   });
 
-  // Processar complementos
+  // Processar complementos e parcelas de pagamento misto
   let complementosQtd = 0;
   let complementosValor = 0;
+  let mistoQtd = 0;
+  let mistoValor = 0;
 
   ordensList.forEach((ord: any) => {
     const valor = Number(ord.valor || 0);
-    complementosQtd += 1;
-    complementosValor += valor;
+    const tipo = ord.tipo_ordem;
 
-    // Identificar a forma de pagamento do complemento pelo metadata ou default para pix/cartão
+    if (tipo === 'complemento') {
+      complementosQtd += 1;
+      complementosValor += valor;
+    } else if (tipo === 'pagamento_misto') {
+      mistoQtd += 1;
+      mistoValor += valor;
+    }
+
+    // Identificar a forma de pagamento pelo metadata
     const forma = String(ord.metadata?.forma_pagamento || 'pix').toLowerCase();
     if (forma === 'dinheiro') {
       dinheiroRecebido += valor;
