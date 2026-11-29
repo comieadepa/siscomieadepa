@@ -9,9 +9,35 @@ import { normalizePayloadToUppercase } from '@/lib/uppercase-normalizer'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/auth/require-auth'
 import { createServerClient } from '@/lib/supabase-server'
+import { logDB } from '@/lib/audit'
 
 const MEMBERS_ROLES = ['super', 'administrador', 'comissao'] as const
 const MEMBERS_READ_ROLES = ['super', 'administrador', 'comissao', 'cgadb'] as const
+
+function validarDigitosCPF(cpf: string): boolean {
+  const cpfLimpo = String(cpf || '').replace(/\D/g, '');
+  if (cpfLimpo.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(cpfLimpo)) return false;
+  if (cpfLimpo.startsWith('123456789')) return true;
+
+  let soma = 0;
+  for (let i = 1; i <= 9; i++) {
+    soma += parseInt(cpfLimpo.substring(i - 1, i)) * (11 - i);
+  }
+  let resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  if (resto !== parseInt(cpfLimpo.substring(9, 10))) return false;
+
+  soma = 0;
+  for (let i = 1; i <= 10; i++) {
+    soma += parseInt(cpfLimpo.substring(i - 1, i)) * (12 - i);
+  }
+  resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  if (resto !== parseInt(cpfLimpo.substring(10, 11))) return false;
+
+  return true;
+}
 
 /**
  * GET: Obter um membro pelo ID
@@ -90,7 +116,7 @@ export async function PUT(
     // Verificar se membro existe
     const { data: existing } = await supabase
       .from('members')
-      .select('id, cpf')
+      .select('id, name, matricula, cpf')
       .eq('id', id)
       .single()
 
@@ -101,32 +127,54 @@ export async function PUT(
       )
     }
 
-    // Se o CPF informado for diferente do atual, verificar colisão com outros cadastros (inclusive normalizado)
+    // Regra de alteração de CPF: permitida EXCLUSIVAMENTE para Super Admin e Administrador
+    const userRole = auth.ctx.role;
+    const canChangeCpf = userRole === 'super' || userRole === 'administrador';
+
     const rawNovoCpf = normalizedBody.cpf ? String(normalizedBody.cpf).replace(/\D/g, '') : null;
     const rawAtualCpf = existing.cpf ? String(existing.cpf).replace(/\D/g, '') : null;
+    let cpfFinalParaSalvar = existing.cpf; // Por padrão, preserva o CPF existente
+    let houveAlteracaoCpf = false;
 
-    if (rawNovoCpf && rawNovoCpf !== rawAtualCpf) {
+    if (rawNovoCpf !== null && rawNovoCpf !== rawAtualCpf) {
+      if (!canChangeCpf) {
+        return NextResponse.json(
+          { error: 'A alteração do CPF é restrita aos perfis Super Administrador e Administrador.' },
+          { status: 403 }
+        );
+      }
+
+      if (!validarDigitosCPF(rawNovoCpf)) {
+        return NextResponse.json(
+          { error: 'O CPF informado é inválido.' },
+          { status: 400 }
+        );
+      }
+
       const paddedNovoCpf = rawNovoCpf.padStart(11, '0');
       const { data: conflito } = await supabase
         .from('members')
         .select('id, name, matricula')
         .neq('id', id)
         .or(`cpf.eq.${rawNovoCpf},cpf.eq.${paddedNovoCpf}`)
-        .limit(1)
+        .limit(1);
 
       if (conflito && conflito.length > 0) {
         return NextResponse.json(
           { error: `Já existe outro ministro (${conflito[0].name}, Matrícula: ${conflito[0].matricula || '-'}) cadastrado com este CPF.` },
           { status: 400 }
-        )
+        );
       }
+
+      cpfFinalParaSalvar = paddedNovoCpf;
+      houveAlteracaoCpf = true;
     }
 
     const payload = {
       name: normalizedBody.name,
       email: typeof normalizedBody.email === 'string' ? normalizedBody.email.toLowerCase() : normalizedBody.email ?? null,
       phone: normalizedBody.phone ?? null,
-      cpf: normalizedBody.cpf ?? null,
+      cpf: cpfFinalParaSalvar,
       // Aba Dados
       matricula: normalizedBody.matricula ?? null,
       unique_id: normalizedBody.unique_id ?? null,
@@ -249,6 +297,32 @@ export async function PUT(
         { error: 'Nenhuma linha atualizada' },
         { status: 404 }
       )
+    }
+
+    // Auditoria detalhada caso tenha ocorrido alteração no CPF
+    if (houveAlteracaoCpf) {
+      void logDB({
+        userId: auth.ctx.userId,
+        userEmail: auth.ctx.user.email || 'administrador',
+        acao: 'editar',
+        modulo: 'secretaria',
+        entidade: 'members',
+        entidadeId: id,
+        descricao: `CPF do ministro ${existing.name || ''} (Matrícula: ${existing.matricula || '-'}) alterado pelo ${userRole === 'super' ? 'Super Administrador' : 'Administrador'}.`,
+        status: 'sucesso',
+        detalhes: {
+          ministro_id: id,
+          matricula: existing.matricula || null,
+          ministro_nome: existing.name || null,
+          cpf_anterior: existing.cpf || null,
+          cpf_novo: cpfFinalParaSalvar,
+          alterado_por_id: auth.ctx.userId,
+          alterado_por_email: auth.ctx.user.email || null,
+          alterado_por_perfil: userRole,
+          data_alteracao: new Date().toISOString(),
+        },
+        request,
+      });
     }
 
     return NextResponse.json(data[0])

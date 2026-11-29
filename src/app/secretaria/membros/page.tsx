@@ -20,6 +20,7 @@ import { loadOrgNomenclaturasFromSupabaseOrMigrate } from '@/lib/org-nomenclatur
 import { loadTemplatesForCurrentUser } from '@/lib/cartoes-templates-sync';
 import { authenticatedFetch } from '@/lib/api-client';
 import { useMembers } from '@/hooks/useMembers';
+import { useUserRole } from '@/hooks/useUserRole';
 import { gerarCertificadoMembroPDF, encontrarTemplatePorCargo } from '@/lib/gerar-certificado-membro';
 import type { Member, CreateMemberRequest, UpdateMemberRequest } from '@/types/supabase';
 
@@ -407,6 +408,8 @@ export default function MembrosPage() {
   };
 
   const [maxMembros] = useState<number>(0); // 0 = sem limite
+  const { role: userRole } = useUserRole();
+  const canEditCpf = userRole === 'super' || userRole === 'administrador';
   const _limiteMembrosAtingido = maxMembros > 0 && membros.length >= maxMembros; void _limiteMembrosAtingido;
 
   const [showForm, setShowForm] = useState(false);
@@ -1741,11 +1744,16 @@ useEffect(() => {
       };
 
       if (membroEditando) {
-        // Na edição de ministro, preserva estritamente o CPF já gravado para evitar violação de constraints únicas
+        // Na edição de ministro: perfis Super e Administrador podem alterar o CPF.
+        // Para os demais perfis, preserva estritamente o CPF original já gravado.
         const cpfOriginalMembro = onlyDigits(String(membroEditando.cpf || '')) || null;
+        const cpfParaSalvar = canEditCpf
+          ? (onlyDigits(dadosPessoais.cpf) || cpfOriginalMembro)
+          : cpfOriginalMembro;
+
         const payload: UpdateMemberRequest = {
           ...payloadBase,
-          cpf: cpfOriginalMembro,
+          cpf: cpfParaSalvar,
         };
         await updateMember(membroEditando.id, payload);
         await fetchMembers(1, 10000, undefined, { force: true });
@@ -3809,8 +3817,9 @@ useEffect(() => {
                         <div>
                           <label className="block text-xs font-semibold text-gray-700 mb-1">
                             CPF *
-                            {membroEditando && <span className="ml-2 text-xs text-gray-500">(Bloqueado)</span>}
-                            {dadosPessoais.cpf && !membroEditando && (
+                            {membroEditando && !canEditCpf && <span className="ml-2 text-xs text-gray-500">(Bloqueado)</span>}
+                            {membroEditando && canEditCpf && <span className="ml-2 text-xs text-teal-600 font-medium">(Edição autorizada)</span>}
+                            {dadosPessoais.cpf && (!membroEditando || canEditCpf) && (
                               <span className={`ml-2 ${validarCPF(dadosPessoais.cpf) ? 'text-green-600' : 'text-red-600'}`}>
                                 {validarCPF(dadosPessoais.cpf) ? '✓ Válido' : '✗ Inválido'}
                               </span>
@@ -3820,10 +3829,10 @@ useEffect(() => {
                             type="text"
                             placeholder="Somente Números"
                             value={dadosPessoais.cpf}
-                            onChange={(e) => !membroEditando && setDadosPessoais({ ...dadosPessoais, cpf: formatCpf(e.target.value) })}
-                            disabled={Boolean(membroEditando)}
+                            onChange={(e) => (!membroEditando || canEditCpf) && setDadosPessoais({ ...dadosPessoais, cpf: formatCpf(e.target.value) })}
+                            disabled={Boolean(membroEditando && !canEditCpf)}
                             className={`w-full px-3 py-2 border rounded-md text-sm focus:outline-none focus:ring-2 focus:border-transparent ${
-                              membroEditando
+                              membroEditando && !canEditCpf
                                 ? 'bg-gray-100 border-gray-300 text-gray-600 cursor-not-allowed'
                                 : dadosPessoais.cpf && !validarCPF(dadosPessoais.cpf)
                                 ? 'border-red-500 focus:ring-red-500'
