@@ -1,6 +1,6 @@
 import { createServerClient } from '@/lib/supabase-server'
 import { NextRequest, NextResponse } from 'next/server'
-import { getSystemControlState, isUserSessionValid } from '@/lib/system-session-control'
+import { getSystemControlState, isUserSessionValid, isSessionBlocked } from '@/lib/system-session-control'
 
 type AdminRole = string
 
@@ -74,7 +74,18 @@ export async function requireAdmin(
 
   const user = authData.user
 
-  // Verificação de corte de sessão global no backend
+  // Verificação de corte de sessão global e bloqueios individuais no backend
+  const reqSessionId = request.headers.get('x-siscom-session-id') || undefined
+  if (await isSessionBlocked(reqSessionId, user.id)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Sessão individual encerrada pelo administrador. Nova autenticação necessária.', code: 'SESSION_TERMINATED' },
+        { status: 401 }
+      ),
+    }
+  }
+
   const systemState = await getSystemControlState()
   if (!isUserSessionValid({
     userId: user.id,

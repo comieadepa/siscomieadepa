@@ -26,6 +26,14 @@ export async function authenticatedFetch(
     headers.set('Authorization', `Bearer ${session.access_token}`)
   }
 
+  // Encaminhar ID da sessão do dispositivo para controle fino de sessão
+  if (typeof window !== 'undefined') {
+    const devSessId = localStorage.getItem('siscom_device_session_id')
+    if (devSessId) {
+      headers.set('x-siscom-session-id', devSessId)
+    }
+  }
+
   return fetch(url, {
     ...options,
     headers,

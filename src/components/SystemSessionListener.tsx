@@ -1,93 +1,139 @@
-'use client'
+'use client';
 
-import { useEffect, useState, useRef } from 'react'
-import { createClient } from '@/lib/supabase-client'
-import { REALTIME_SYSTEM_CHANNEL } from '@/lib/system-session-constants'
-import { AlertTriangle, RefreshCw, LogOut, CheckCircle2 } from 'lucide-react'
+import { useEffect, useState, useRef } from 'react';
+import { createClient } from '@/lib/supabase-client';
+import {
+  REALTIME_SYSTEM_CHANNEL,
+  REALTIME_PRESENCE_CHANNEL,
+  PRESENCE_HEARTBEAT_INTERVAL_MS,
+  ActiveSessionData,
+} from '@/lib/system-session-constants';
+import { AlertTriangle, RefreshCw, LogOut, CheckCircle2 } from 'lucide-react';
 
 // Chaves locais para controle de versão e prevenção de loop
-const LOCAL_VERSION_KEY = 'siscom_app_version'
-const LAST_RELOAD_TIME_KEY = 'siscom_last_force_reload_ts'
-const LAST_TERMINATE_TIME_KEY = 'siscom_last_terminate_sessions_ts'
+const LOCAL_VERSION_KEY = 'siscom_app_version';
+const LAST_RELOAD_TIME_KEY = 'siscom_last_force_reload_ts';
+const LAST_TERMINATE_TIME_KEY = 'siscom_last_terminate_sessions_ts';
+const DEVICE_SESSION_ID_KEY = 'siscom_device_session_id';
 
 /**
- * Função utilitária global para que qualquer componente ou formulário
- * possa registrar se há operação crítica em andamento ou alterações não salvas.
+ * Retorna ou gera um ID de sessão estável para o dispositivo/navegador,
+ * evitando duplicações por múltiplas abas abertas no mesmo navegador.
  */
+export function getOrCreateDeviceSessionId(): string {
+  if (typeof window === 'undefined') return 'sess_server';
+  let id = localStorage.getItem(DEVICE_SESSION_ID_KEY);
+  if (!id) {
+    id = 's_' + Math.random().toString(36).substring(2, 10) + '_' + Date.now().toString(36);
+    localStorage.setItem(DEVICE_SESSION_ID_KEY, id);
+  }
+  return id;
+}
+
+/**
+ * Detecta dispositivo amigável
+ */
+function getDeviceInfo(): { device: string; browser: string } {
+  if (typeof window === 'undefined') return { device: 'Servidor', browser: 'Node' };
+  const ua = navigator.userAgent;
+  let device = 'Desktop (Web)';
+  if (/android/i.test(ua)) device = 'Mobile (Android)';
+  else if (/ipad|iphone|ipod/i.test(ua)) device = 'Mobile (iOS)';
+  else if (/windows/i.test(ua)) device = 'Desktop (Windows)';
+  else if (/macintosh|mac os x/i.test(ua)) device = 'Desktop (macOS)';
+  else if (/linux/i.test(ua)) device = 'Desktop (Linux)';
+
+  let browser = 'Navegador Web';
+  if (/edg/i.test(ua)) browser = 'Edge';
+  else if (/chrome|crios/i.test(ua)) browser = 'Chrome';
+  else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
+  else if (/safari/i.test(ua)) browser = 'Safari';
+
+  return { device, browser };
+}
+
+/**
+ * Detecta módulo atual a partir da rota
+ */
+function getModuleFromPath(): string {
+  if (typeof window === 'undefined') return 'inicio';
+  const path = window.location.pathname;
+  const segment = path.split('/')[1] || 'dashboard';
+  return segment;
+}
+
 declare global {
   interface Window {
-    __SISCOM_BUSY_OPERATIONS__?: Set<string>
-    __SISCOM_HAS_UNSAVED_CHANGES__?: () => boolean
-    siscomSetBusy?: (opId: string, isBusy: boolean) => void
+    __SISCOM_BUSY_OPERATIONS__?: Set<string>;
+    __SISCOM_HAS_UNSAVED_CHANGES__?: () => boolean;
+    siscomSetBusy?: (opId: string, isBusy: boolean) => void;
   }
 }
 
 if (typeof window !== 'undefined') {
   if (!window.__SISCOM_BUSY_OPERATIONS__) {
-    window.__SISCOM_BUSY_OPERATIONS__ = new Set<string>()
+    window.__SISCOM_BUSY_OPERATIONS__ = new Set<string>();
   }
   window.siscomSetBusy = (opId: string, isBusy: boolean) => {
     if (!window.__SISCOM_BUSY_OPERATIONS__) {
-      window.__SISCOM_BUSY_OPERATIONS__ = new Set<string>()
+      window.__SISCOM_BUSY_OPERATIONS__ = new Set<string>();
     }
     if (isBusy) {
-      window.__SISCOM_BUSY_OPERATIONS__.add(opId)
+      window.__SISCOM_BUSY_OPERATIONS__.add(opId);
     } else {
-      window.__SISCOM_BUSY_OPERATIONS__.delete(opId)
+      window.__SISCOM_BUSY_OPERATIONS__.delete(opId);
     }
-  }
+  };
 }
 
 export function SystemSessionListener() {
-  const [countdown, setCountdown] = useState<number | null>(null)
+  const [countdown, setCountdown] = useState<number | null>(null);
   const [reloadNotice, setReloadNotice] = useState<{
-    show: boolean
-    reason?: string
-    isDelayed?: boolean
-  }>({ show: false })
+    show: boolean;
+    reason?: string;
+    isDelayed?: boolean;
+  }>({ show: false });
 
-  const [terminatedNotice, setTerminatedNotice] = useState<boolean>(false)
+  const [terminatedNotice, setTerminatedNotice] = useState<boolean>(false);
 
-  const countdownTimerRef = useRef<NodeJS.Timeout | null>(null)
-  const delayedCheckTimerRef = useRef<NodeJS.Timeout | null>(null)
-  const isExecutingReloadRef = useRef(false)
-  const isExecutingLogoutRef = useRef(false)
+  const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const delayedCheckTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isExecutingReloadRef = useRef(false);
+  const isExecutingLogoutRef = useRef(false);
+  const presenceChannelRef = useRef<any>(null);
 
   // Verifica se o cliente tem operações críticas no momento
   const isCriticalOperationActive = () => {
-    if (typeof window === 'undefined') return false
+    if (typeof window === 'undefined') return false;
 
     // 1. Operações registradas explicitamente
     if (window.__SISCOM_BUSY_OPERATIONS__ && window.__SISCOM_BUSY_OPERATIONS__.size > 0) {
-      return true
+      return true;
     }
 
     // 2. Formulários com callback de alterações não salvas
     if (typeof window.__SISCOM_HAS_UNSAVED_CHANGES__ === 'function') {
       try {
-        if (window.__SISCOM_HAS_UNSAVED_CHANGES__()) return true
+        if (window.__SISCOM_HAS_UNSAVED_CHANGES__()) return true;
       } catch {
         // ignore
       }
     }
 
     // 3. Detecção universal de operações críticas em andamento (balcão, check-in, pagamentos, inscrições):
-    // - Inputs/textareas com texto digitado não enviado
     const dirtyInputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([readonly]), textarea')).filter(
       (el) => (el as HTMLInputElement).value && (el as HTMLInputElement).value.trim().length > 0 && !(el as HTMLInputElement).disabled
-    )
-    // Se houver modal ou formulário preenchido em tela
-    const openModals = document.querySelectorAll('.fixed.inset-0, [role="dialog"], [aria-modal="true"]')
+    );
+    const openModals = document.querySelectorAll('.fixed.inset-0, [role="dialog"], [aria-modal="true"]');
     if (openModals.length > 0 && dirtyInputs.length > 0) {
-      return true
+      return true;
     }
 
-    // - Botões em estado de carregamento/processamento ativo
     const busyButtons = document.querySelectorAll(
       'button:disabled, button[aria-busy="true"], [data-busy="true"], .animate-spin'
-    )
+    );
     for (const btn of Array.from(busyButtons)) {
-      const text = (btn.textContent || '').toLowerCase()
+      const text = (btn.textContent || '').toLowerCase();
       if (
         text.includes('processando') ||
         text.includes('salvando') ||
@@ -96,196 +142,291 @@ export function SystemSessionListener() {
         text.includes('efetivando') ||
         text.includes('enviando')
       ) {
-        return true
+        return true;
       }
     }
 
-    // - Elementos marcadores de fluxo de pagamento
     const hasActiveModalOrSpinner = document.querySelector(
       '[data-busy="true"], .modal-pagamento-ativo, .checkout-em-andamento, [data-checkout-status="busy"]'
-    )
-    if (hasActiveModalOrSpinner) return true
+    );
+    if (hasActiveModalOrSpinner) return true;
 
-    return false
-  }
+    return false;
+  };
 
   // Executa o recarregamento total mantendo autenticação e rota
   const triggerReload = () => {
-    if (isExecutingReloadRef.current) return
-    isExecutingReloadRef.current = true
+    if (isExecutingReloadRef.current) return;
+    isExecutingReloadRef.current = true;
 
-    // Aguardar se houver operação crítica em andamento
     if (isCriticalOperationActive()) {
-      setReloadNotice((prev) => ({ ...prev, isDelayed: true }))
-      // Tentar novamente a cada 4 segundos até a operação crítica finalizar
+      setReloadNotice((prev) => ({ ...prev, isDelayed: true }));
       delayedCheckTimerRef.current = setTimeout(() => {
-        isExecutingReloadRef.current = false
-        triggerReload()
-      }, 4000)
-      return
+        isExecutingReloadRef.current = false;
+        triggerReload();
+      }, 4000);
+      return;
     }
 
-    // Limpar estados temporários e forçar reload via window.location
     try {
-      const currentUrl = window.location.href
-      // Cache bust com timestamp para garantir download dos novos chunks
-      const url = new URL(currentUrl)
-      url.searchParams.set('_v_ts', String(new Date().getTime()))
-      window.location.replace(url.toString())
+      const currentUrl = window.location.href;
+      const url = new URL(currentUrl);
+      url.searchParams.set('_v_ts', String(new Date().getTime()));
+      window.location.replace(url.toString());
     } catch {
-      window.location.reload()
+      window.location.reload();
     }
-  }
+  };
 
   // Iniciar contagem regressiva de 10 segundos
   const startReloadCountdown = (reason?: string) => {
-    if (isExecutingReloadRef.current || isExecutingLogoutRef.current) return
+    if (isExecutingReloadRef.current || isExecutingLogoutRef.current) return;
 
-    setReloadNotice({ show: true, reason })
-    setCountdown(10)
+    setReloadNotice({ show: true, reason });
+    setCountdown(10);
 
-    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current)
+    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
 
-    let current = 10
+    let current = 10;
     countdownTimerRef.current = setInterval(() => {
-      current -= 1
-      setCountdown(current)
+      current -= 1;
+      setCountdown(current);
       if (current <= 0) {
-        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current)
-        triggerReload()
+        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+        triggerReload();
       }
-    }, 1000)
-  }
+    }, 1000);
+  };
 
   // Executa logout do usuário exigindo nova autenticação
   const triggerTermination = async (preserveUserId?: string | null) => {
-    if (isExecutingLogoutRef.current) return
-    isExecutingLogoutRef.current = true
+    if (isExecutingLogoutRef.current) return;
+    isExecutingLogoutRef.current = true;
 
     try {
-      const supabase = createClient()
-      const { data: authData } = await supabase.auth.getUser()
-      const currentUserId = authData?.user?.id
+      const supabase = createClient();
+      const { data: authData } = await supabase.auth.getUser();
+      const currentUserId = authData?.user?.id;
 
-      // Se este for o administrador preservado, ignorar
       if (preserveUserId && currentUserId && preserveUserId === currentUserId) {
-        isExecutingLogoutRef.current = false
-        return
+        isExecutingLogoutRef.current = false;
+        return;
       }
 
-      setTerminatedNotice(true)
+      setTerminatedNotice(true);
 
-      // Desloga do Supabase localmente e no storage
-      await supabase.auth.signOut()
+      await supabase.auth.signOut();
       try {
-        localStorage.clear()
-        sessionStorage.clear()
+        localStorage.clear();
+        sessionStorage.clear();
       } catch {
         // ignore
       }
 
       setTimeout(() => {
-        window.location.href = '/login?reason=session_terminated'
-      }, 2500)
+        window.location.href = '/login?reason=session_terminated';
+      }, 2500);
     } catch (err) {
-      console.error('Erro ao encerrar sessão:', err)
-      window.location.href = '/login?reason=session_terminated'
+      console.error('Erro ao encerrar sessão:', err);
+      window.location.href = '/login?reason=session_terminated';
     }
-  }
+  };
 
-  // Checa versão via REST (usado ao montar, reconectar ou voltar à aba)
+  // Envia heartbeat persistente e atualiza Presence
+  const sendHeartbeat = async () => {
+    try {
+      const supabase = createClient();
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData?.user) return;
+
+      const user = authData.user;
+      const sessionId = getOrCreateDeviceSessionId();
+      const { device, browser } = getDeviceInfo();
+      const currentModule = getModuleFromPath();
+      const meta = (user.user_metadata || {}) as Record<string, string>;
+      const userName = meta.nome || meta.name || meta.full_name || user.email?.split('@')[0] || 'Usuário';
+      const role = meta.nivel || meta.role || user.app_metadata?.role || 'operador';
+
+      const sessionPayload: ActiveSessionData = {
+        sessionId,
+        userId: user.id,
+        userEmail: user.email || '',
+        userName,
+        role: String(role),
+        device,
+        browser,
+        currentModule,
+        loginAt: user.last_sign_in_at || new Date().toISOString(),
+        lastActivityAt: new Date().toISOString(),
+        isOnline: true,
+      };
+
+      // 1. Atualizar Presence se canal estiver ativo
+      if (presenceChannelRef.current) {
+        await presenceChannelRef.current.track(sessionPayload);
+      }
+
+      // 2. Enviar heartbeat persistente para a API
+      await fetch('/api/configuracoes/sessoes/heartbeat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sessionPayload),
+      });
+    } catch {
+      // heartbeats silenciosos não interrompem o uso
+    }
+  };
+
+  // Checa versão e comandos pendentes via REST (ao montar, reconectar ou voltar à aba)
   const checkVersionAndSync = async () => {
     try {
-      const res = await fetch('/api/system-version', { cache: 'no-store' })
-      if (!res.ok) return
-      const data = await res.json()
-      if (!data || !data.version) return
+      const sessionId = getOrCreateDeviceSessionId();
+      const res = await fetch(`/api/system-version?session_id=${encodeURIComponent(sessionId)}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data) return;
 
-      const localVersion = Number(localStorage.getItem(LOCAL_VERSION_KEY)) || 0
+      // Se esta sessão específica ou o usuário foram bloqueados
+      if (data.isBlocked) {
+        await triggerTermination();
+        return;
+      }
 
-      // Se houver comando de encerramento de sessão mais recente que o último registrado
+      // Se houver comando de reload individual pendente
+      if (data.individualReload) {
+        startReloadCountdown('Atualização solicitada pelo administrador');
+        return;
+      }
+
+      const localVersion = Number(localStorage.getItem(LOCAL_VERSION_KEY)) || 0;
+
+      // Se houver comando global de encerramento
       if (data.terminateSessionsAt) {
-        const lastTerminated = localStorage.getItem(LAST_TERMINATE_TIME_KEY)
+        const lastTerminated = localStorage.getItem(LAST_TERMINATE_TIME_KEY);
         if (!lastTerminated || new Date(data.terminateSessionsAt) > new Date(lastTerminated)) {
-          localStorage.setItem(LAST_TERMINATE_TIME_KEY, data.terminateSessionsAt)
-          await triggerTermination(data.preserveUserId)
-          return
+          localStorage.setItem(LAST_TERMINATE_TIME_KEY, data.terminateSessionsAt);
+          await triggerTermination(data.preserveUserId);
+          return;
         }
       }
 
-      // Se houver nova versão ou comando de reload persistente
+      // Se houver comando global de reload
       if (data.version > localVersion && data.forceReloadAt) {
-        const lastReload = localStorage.getItem(LAST_RELOAD_TIME_KEY)
+        const lastReload = localStorage.getItem(LAST_RELOAD_TIME_KEY);
         if (!lastReload || new Date(data.forceReloadAt) > new Date(lastReload)) {
-          localStorage.setItem(LOCAL_VERSION_KEY, String(data.version))
-          localStorage.setItem(LAST_RELOAD_TIME_KEY, data.forceReloadAt)
-          startReloadCountdown('Atualização disponível no servidor')
+          localStorage.setItem(LOCAL_VERSION_KEY, String(data.version));
+          localStorage.setItem(LAST_RELOAD_TIME_KEY, data.forceReloadAt);
+          startReloadCountdown('Atualização disponível no servidor');
         }
-      } else if (localVersion === 0) {
-        // Inicializa versão local inicial
-        localStorage.setItem(LOCAL_VERSION_KEY, String(data.version))
+      } else if (localVersion === 0 && data.version) {
+        localStorage.setItem(LOCAL_VERSION_KEY, String(data.version));
       }
     } catch {
       // Falha na checagem em offline não interrompe a tela
     }
-  }
+  };
 
   useEffect(() => {
-    // 1. Verificação assíncrona inicial com timeout para não disparar no ciclo síncrono
+    // 1. Verificação assíncrona inicial
     const initTimer = setTimeout(() => {
-      checkVersionAndSync()
-    }, 1000)
+      checkVersionAndSync();
+      sendHeartbeat();
+    }, 1200);
 
-    // 2. Conectar ao canal Supabase Realtime para notificações instantâneas
-    const supabase = createClient()
-    const channel = supabase.channel(REALTIME_SYSTEM_CHANNEL)
+    // 2. Conectar canais Supabase Realtime (Broadcast e Presence)
+    const supabase = createClient();
+    const systemChannel = supabase.channel(REALTIME_SYSTEM_CHANNEL);
+    const presenceChannel = supabase.channel(REALTIME_PRESENCE_CHANNEL);
+    presenceChannelRef.current = presenceChannel;
 
-    channel
+    const mySessionId = getOrCreateDeviceSessionId();
+
+    systemChannel
       .on('broadcast', { event: 'system:force_reload' }, (payload: any) => {
-        const p = payload?.payload || {}
-        const lastReload = localStorage.getItem(LAST_RELOAD_TIME_KEY)
+        const p = payload?.payload || {};
+        const lastReload = localStorage.getItem(LAST_RELOAD_TIME_KEY);
         if (!lastReload || !p.timestamp || new Date(p.timestamp) > new Date(lastReload)) {
-          if (p.timestamp) localStorage.setItem(LAST_RELOAD_TIME_KEY, p.timestamp)
-          if (p.version) localStorage.setItem(LOCAL_VERSION_KEY, String(p.version))
-          startReloadCountdown(p.reason)
+          if (p.timestamp) localStorage.setItem(LAST_RELOAD_TIME_KEY, p.timestamp);
+          if (p.version) localStorage.setItem(LOCAL_VERSION_KEY, String(p.version));
+          startReloadCountdown(p.reason);
         }
       })
       .on('broadcast', { event: 'system:terminate_sessions' }, (payload: any) => {
-        const p = payload?.payload || {}
-        const lastTerminated = localStorage.getItem(LAST_TERMINATE_TIME_KEY)
+        const p = payload?.payload || {};
+        const lastTerminated = localStorage.getItem(LAST_TERMINATE_TIME_KEY);
         if (!lastTerminated || !p.timestamp || new Date(p.timestamp) > new Date(lastTerminated)) {
-          if (p.timestamp) localStorage.setItem(LAST_TERMINATE_TIME_KEY, p.timestamp)
-          triggerTermination(p.preserveUserId)
+          if (p.timestamp) localStorage.setItem(LAST_TERMINATE_TIME_KEY, p.timestamp);
+          triggerTermination(p.preserveUserId);
         }
       })
-      .subscribe()
+      .on('broadcast', { event: 'system:individual_reload' }, async (payload: any) => {
+        const p = payload?.payload || {};
+        const { data: authData } = await supabase.auth.getUser();
+        const currentUserId = authData?.user?.id;
+
+        if (
+          (p.targetSessionId && p.targetSessionId === mySessionId) ||
+          (p.targetUserId && p.targetUserId === currentUserId)
+        ) {
+          startReloadCountdown('Atualização individual solicitada pelo administrador');
+        }
+      })
+      .on('broadcast', { event: 'system:individual_terminate' }, async (payload: any) => {
+        const p = payload?.payload || {};
+        const { data: authData } = await supabase.auth.getUser();
+        const currentUserId = authData?.user?.id;
+
+        if (
+          (p.targetSessionId && p.targetSessionId === mySessionId) ||
+          (p.targetUserId && p.targetUserId === currentUserId)
+        ) {
+          triggerTermination();
+        }
+      })
+      .subscribe();
+
+    presenceChannel.subscribe((status: string) => {
+      if (status === 'SUBSCRIBED') {
+        sendHeartbeat();
+      }
+    });
 
     // 3. Ouvir reconexão de rede (online) e retorno à aba (visibilitychange)
     const handleVisibilityOrOnline = () => {
       if (document.visibilityState === 'visible' || navigator.onLine) {
-        checkVersionAndSync()
+        checkVersionAndSync();
+        sendHeartbeat();
       }
-    }
+    };
 
-    window.addEventListener('online', handleVisibilityOrOnline)
-    document.addEventListener('visibilitychange', handleVisibilityOrOnline)
+    window.addEventListener('online', handleVisibilityOrOnline);
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
 
-    // Intervalo de segurança periódico (a cada 2 minutos)
-    const interval = setInterval(() => {
-      checkVersionAndSync()
-    }, 120000)
+    // Heartbeat econômico periódico a cada PRESENCE_HEARTBEAT_INTERVAL_MS (60s)
+    const heartbeatInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
+
+    // Intervalo de segurança para checagem de versão (a cada 2 min)
+    const syncInterval = setInterval(() => {
+      checkVersionAndSync();
+    }, 120000);
 
     return () => {
-      clearTimeout(initTimer)
-      window.removeEventListener('online', handleVisibilityOrOnline)
-      document.removeEventListener('visibilitychange', handleVisibilityOrOnline)
-      clearInterval(interval)
-      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current)
-      if (delayedCheckTimerRef.current) clearTimeout(delayedCheckTimerRef.current)
-      supabase.removeChannel(channel)
-    }
+      clearTimeout(initTimer);
+      window.removeEventListener('online', handleVisibilityOrOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
+      clearInterval(heartbeatInterval);
+      clearInterval(syncInterval);
+      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+      if (delayedCheckTimerRef.current) clearTimeout(delayedCheckTimerRef.current);
+      supabase.removeChannel(systemChannel);
+      supabase.removeChannel(presenceChannel);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, []);
 
   // Se a sessão foi encerrada pelo administrador
   if (terminatedNotice) {
@@ -298,7 +439,7 @@ export function SystemSessionListener() {
           <div>
             <h3 className="text-xl font-bold text-white">Sessão Encerrada</h3>
             <p className="text-sm text-gray-300 mt-2">
-              Todas as sessões do sistema foram invalidadas pelo administrador por motivo de segurança ou manutenção.
+              Sua sessão foi encerrada pelo administrador por motivo de manutenção ou segurança.
             </p>
             <p className="text-xs text-amber-400 mt-3 font-medium">
               Redirecionando para tela de login...
@@ -306,7 +447,7 @@ export function SystemSessionListener() {
           </div>
         </div>
       </div>
-    )
+    );
   }
 
   // Se houver aviso de recarregamento com contagem regressiva
@@ -348,10 +489,10 @@ export function SystemSessionListener() {
                 type="button"
                 onClick={() => {
                   if (isCriticalOperationActive()) {
-                    setReloadNotice((prev) => ({ ...prev, isDelayed: true }))
-                    return
+                    setReloadNotice((prev) => ({ ...prev, isDelayed: true }));
+                    return;
                   }
-                  triggerReload()
+                  triggerReload();
                 }}
                 className="w-full bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold py-2 px-3 rounded-lg transition-colors flex items-center justify-center gap-2"
               >
@@ -362,8 +503,8 @@ export function SystemSessionListener() {
           </div>
         </div>
       </div>
-    )
+    );
   }
 
-  return null
+  return null;
 }
