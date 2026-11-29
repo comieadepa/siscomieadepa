@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  Activity,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -141,7 +142,7 @@ export default function Sidebar({ activeMenu, setActiveMenu }: SidebarProps) {
       secretaria: ['estrutura-hierarquica', 'membros', 'funcionarios', 'consagracao', 'cartas', 'permutas', 'impressoes-credenciais'],
       cgadb: ['cgadb-dashboard', 'cgadb-debitos', 'cgadb-relatorios', 'cgadb-historico'],
       conec: ['conec-dashboard', 'conec-editor'],
-      configuracoes: ['config-geral', 'importar-membros', 'config-certificados', 'config-cartoes', 'config-video-presidente'],
+      configuracoes: ['config-geral', 'config-sessoes', 'importar-membros', 'config-certificados', 'config-cartoes', 'config-video-presidente'],
     };
     for (const [parent, children] of Object.entries(menusComSubmenu)) {
       if (children.includes(activeMenu)) {
@@ -217,6 +218,7 @@ export default function Sidebar({ activeMenu, setActiveMenu }: SidebarProps) {
           path: '/configuracoes',
           submenu: [
             { id: 'config-geral', label: 'Geral', icon: Settings, path: '/configuracoes' },
+            { id: 'config-sessoes', label: 'Controle de Sessões', icon: Activity, path: '/configuracoes/sessoes' },
             { id: 'importar-membros', label: 'Importar Ministros', icon: ArrowRight, path: '/secretaria/membros/importar' },
             { id: 'config-certificados', label: 'Template Studio', icon: ShieldCheck, path: '/configuracoes/certificados' },
             { id: 'config-cartoes', label: 'Cartões', icon: FileText, path: '/configuracoes/cartoes' },
