@@ -263,15 +263,23 @@ export function SystemSessionListener() {
 
       // 1. Atualizar Presence se canal estiver ativo
       if (presenceChannelRef.current) {
-        await presenceChannelRef.current.track(sessionPayload);
+        try {
+          await presenceChannelRef.current.track(sessionPayload);
+        } catch {
+          // ignore
+        }
       }
 
       // 2. Enviar heartbeat persistente para a API
-      await fetch('/api/configuracoes/sessoes/heartbeat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(sessionPayload),
-      });
+      try {
+        await fetch('/api/configuracoes/sessoes/heartbeat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sessionPayload),
+        });
+      } catch {
+        // ignore
+      }
     } catch {
       // heartbeats silenciosos não interrompem o uso
     }
@@ -327,11 +335,9 @@ export function SystemSessionListener() {
   };
 
   useEffect(() => {
-    // 1. Verificação assíncrona inicial
-    const initTimer = setTimeout(() => {
-      checkVersionAndSync();
-      sendHeartbeat();
-    }, 1200);
+    // 1. Verificação assíncrona imediata
+    checkVersionAndSync();
+    sendHeartbeat();
 
     // 2. Conectar canais Supabase Realtime (Broadcast e Presence)
     const supabase = createClient();
@@ -415,7 +421,6 @@ export function SystemSessionListener() {
     }, 120000);
 
     return () => {
-      clearTimeout(initTimer);
       window.removeEventListener('online', handleVisibilityOrOnline);
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
       clearInterval(heartbeatInterval);

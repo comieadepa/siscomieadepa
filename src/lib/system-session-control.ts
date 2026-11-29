@@ -233,22 +233,25 @@ export async function setTerminateSessionsCommand(params: {
 
 /**
  * Registra ou atualiza o heartbeat de uma sessão no banco persistente
+ * Formato compacto delimitado por pipe (s|<sessId>|<userId>|<email>|<nome>|<role>|<device>|<browser>|<module>)
+ * garantindo caber dentro do limite de 255 caracteres de rate_limit_buckets.key
  */
 export async function upsertSessionHeartbeat(session: ActiveSessionData): Promise<void> {
   try {
     const supabase = createServerClient();
-    const compactData = {
-      u: session.userId.slice(0, 36),
-      e: session.userEmail.slice(0, 50),
-      n: session.userName.slice(0, 40),
-      r: session.role.slice(0, 20),
-      d: session.device.slice(0, 30),
-      b: session.browser.slice(0, 30),
-      m: session.currentModule.slice(0, 30),
-      l: session.loginAt,
-    };
-    const b64 = Buffer.from(JSON.stringify(compactData)).toString('base64');
-    const key = `s:${session.sessionId.slice(0, 20)}:${b64}`;
+    const clean = (val: string | undefined | null, max: number) =>
+      String(val || '').replace(/[|\n\r]/g, ' ').trim().slice(0, max);
+
+    const sessId = clean(session.sessionId, 32);
+    const userId = clean(session.userId, 36);
+    const email = clean(session.userEmail, 45);
+    const name = clean(session.userName, 35);
+    const role = clean(session.role, 20);
+    const device = clean(session.device, 25);
+    const browser = clean(session.browser, 20);
+    const mod = clean(session.currentModule, 20);
+
+    const key = ['s', sessId, userId, email, name, role, device, browser, mod].join('|');
 
     await supabase.from('rate_limit_buckets').upsert({
       key,
@@ -269,7 +272,7 @@ export async function getRegisteredSessions(): Promise<ActiveSessionData[]> {
     const { data } = await supabase
       .from('rate_limit_buckets')
       .select('key, tokens, last_refill')
-      .like('key', 's:%');
+      .like('key', 's|%');
 
     if (!data) return [];
 
@@ -278,25 +281,31 @@ export async function getRegisteredSessions(): Promise<ActiveSessionData[]> {
 
     for (const row of data) {
       try {
-        const parts = row.key.split(':');
-        if (parts.length >= 3) {
+        const parts = row.key.split('|');
+        if (parts.length >= 9) {
           const sessId = parts[1];
-          const rawB64 = parts.slice(2).join(':');
-          const decoded = JSON.parse(Buffer.from(rawB64, 'base64').toString('utf8'));
+          const userId = parts[2];
+          const email = parts[3];
+          const name = parts[4];
+          const role = parts[5];
+          const device = parts[6];
+          const browser = parts[7];
+          const currentModule = parts[8];
+
           const lastActivityTime = new Date(row.last_refill).getTime();
           // Online se teve heartbeat nos últimos 2 minutos e meio
           const isOnline = row.tokens === 1 && now - lastActivityTime < 150000;
 
           sessions.push({
             sessionId: sessId,
-            userId: decoded.u,
-            userEmail: decoded.e,
-            userName: decoded.n,
-            role: decoded.r,
-            device: decoded.d,
-            browser: decoded.b,
-            currentModule: decoded.m,
-            loginAt: decoded.l || row.last_refill,
+            userId,
+            userEmail: email,
+            userName: name,
+            role,
+            device,
+            browser,
+            currentModule,
+            loginAt: row.last_refill,
             lastActivityAt: row.last_refill,
             isOnline,
           });
@@ -391,7 +400,7 @@ export async function setIndividualTerminateCommand(params: {
     const { data: rows } = await supabase
       .from('rate_limit_buckets')
       .select('key')
-      .like('key', `s:${params.targetSessionId}:%`);
+      .like('key', `s|${params.targetSessionId}|%`);
     if (rows && rows.length > 0) {
       for (const r of rows) {
         await supabase.from('rate_limit_buckets').delete().eq('key', r.key);

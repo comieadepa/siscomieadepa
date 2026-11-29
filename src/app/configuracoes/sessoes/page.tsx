@@ -126,46 +126,61 @@ export default function SessoesConfigPage() {
     if (roleLoading || (role !== 'super' && role !== 'administrador')) return;
 
     const supabase = createClient();
-    const presenceChannel = supabase.channel(REALTIME_PRESENCE_CHANNEL);
+    // Reutiliza o canal de Presence já instanciado ou conecta novo
+    let presenceChannel = supabase.getChannels().find(
+      (c: any) => c.topic === `realtime:${REALTIME_PRESENCE_CHANNEL}`
+    ) as any;
+
+    if (!presenceChannel) {
+      presenceChannel = supabase.channel(REALTIME_PRESENCE_CHANNEL);
+    }
     presenceChannelRef.current = presenceChannel;
 
-    presenceChannel
-      .on('presence', { event: 'sync' }, () => {
-        const state = presenceChannel.presenceState();
-        const onlineSessionsMap = new Map<string, ActiveSessionData>();
+    const handleSync = () => {
+      const state = presenceChannel.presenceState();
+      const onlineSessionsMap = new Map<string, ActiveSessionData>();
 
-        Object.values(state).forEach((presences: any) => {
-          presences.forEach((p: any) => {
-            if (p.sessionId) {
-              onlineSessionsMap.set(p.sessionId, {
-                sessionId: p.sessionId,
-                userId: p.userId,
-                userEmail: p.userEmail,
-                userName: p.userName,
-                role: p.role,
-                device: p.device,
-                browser: p.browser,
-                currentModule: p.currentModule,
-                loginAt: p.loginAt,
-                lastActivityAt: p.lastActivityAt || new Date().toISOString(),
-                isOnline: true,
-              });
-            }
-          });
+      Object.values(state).forEach((presences: any) => {
+        presences.forEach((p: any) => {
+          if (p.sessionId) {
+            onlineSessionsMap.set(p.sessionId, {
+              sessionId: p.sessionId,
+              userId: p.userId,
+              userEmail: p.userEmail,
+              userName: p.userName,
+              role: p.role,
+              device: p.device,
+              browser: p.browser,
+              currentModule: p.currentModule,
+              loginAt: p.loginAt,
+              lastActivityAt: p.lastActivityAt || new Date().toISOString(),
+              isOnline: true,
+            });
+          }
         });
+      });
 
-        // Mescla Presence com as sessões persistentes
-        setSessions((prev) => {
-          const merged = new Map<string, ActiveSessionData>();
-          prev.forEach((s) => merged.set(s.sessionId, { ...s, isOnline: false }));
-          onlineSessionsMap.forEach((s, id) => merged.set(id, s));
-          return Array.from(merged.values());
-        });
-      })
-      .subscribe();
+      // Mescla Presence com as sessões persistentes
+      setSessions((prev) => {
+        const merged = new Map<string, ActiveSessionData>();
+        prev.forEach((s) => merged.set(s.sessionId, { ...s, isOnline: false }));
+        onlineSessionsMap.forEach((s, id) => merged.set(id, s));
+        return Array.from(merged.values());
+      });
+    };
+
+    presenceChannel.on('presence', { event: 'sync' }, handleSync);
+
+    // Se já estiver inscrito, lê imediatamente o estado atual
+    if (presenceChannel.state === 'joined') {
+      handleSync();
+    } else if (presenceChannel.state !== 'joining') {
+      presenceChannel.subscribe();
+    }
 
     return () => {
-      supabase.removeChannel(presenceChannel);
+      // Remove apenas o listener deste componente, preservando o canal ativo no singleton
+      presenceChannel.off('presence', { event: 'sync' }, handleSync);
     };
   }, [role, roleLoading]);
 
