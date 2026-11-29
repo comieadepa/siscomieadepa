@@ -3,6 +3,7 @@ import './globals.css';
 import { AppDialogProvider } from '@/providers/AppDialogProvider';
 import { AuthProvider } from '@/providers/AuthProvider';
 import { UsuarioProvider } from '@/providers/UsuarioContext';
+import { SystemSessionListener } from '@/components/SystemSessionListener';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +34,7 @@ export default function RootLayout({
         <AuthProvider>
           <UsuarioProvider>
             <AppDialogProvider>
+              <SystemSessionListener />
               {children}
             </AppDialogProvider>
           </UsuarioProvider>

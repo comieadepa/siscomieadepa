@@ -14,6 +14,7 @@ import {
   ChevronDown,
   Database,
   Users,
+  Activity,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase-client'
 
@@ -42,6 +43,7 @@ export default function AdminSidebar() {
       label: 'Configurações',
       icon: Settings,
       submenu: [
+        { label: 'Controle de Sessões', href: '/admin/configuracoes/sessoes', icon: Activity },
         { label: 'Supabase', href: '/admin/configuracoes/supabase', icon: Database },
         { label: 'Usuários', href: '/admin/configuracoes/usuarios', icon: Users },
       ],

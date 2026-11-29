@@ -1,5 +1,6 @@
 import { createServerClient } from '@/lib/supabase-server'
 import { NextRequest, NextResponse } from 'next/server'
+import { getSystemControlState, isUserSessionValid } from '@/lib/system-session-control'
 
 type AdminRole = string
 
@@ -72,6 +73,22 @@ export async function requireAdmin(
   }
 
   const user = authData.user
+
+  // Verificação de corte de sessão global no backend
+  const systemState = await getSystemControlState()
+  if (!isUserSessionValid({
+    userId: user.id,
+    lastSignInAt: user.last_sign_in_at,
+    systemState,
+  })) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Sessão encerrada pelo administrador. Nova autenticação necessária.', code: 'SESSION_TERMINATED' },
+        { status: 401 }
+      ),
+    }
+  }
 
   const { data: adminUser, error: adminError } = await supabaseAdmin
     .from('admin_users')

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient, createServerClientFromRequest, createServerClientFromCookies } from '@/lib/supabase-server';
+import { getSystemControlState, isUserSessionValid } from '@/lib/system-session-control';
 import {
   canAccessModule,
   hasRole,
@@ -43,6 +44,22 @@ export async function requireUser(
     return {
       ok: false,
       response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+    };
+  }
+
+  // Verificação de corte de sessão global no backend
+  const systemState = await getSystemControlState();
+  if (!isUserSessionValid({
+    userId: data.user.id,
+    lastSignInAt: data.user.last_sign_in_at,
+    systemState,
+  })) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Sessão encerrada pelo administrador. Nova autenticação necessária.', code: 'SESSION_TERMINATED' },
+        { status: 401 }
+      ),
     };
   }
 
