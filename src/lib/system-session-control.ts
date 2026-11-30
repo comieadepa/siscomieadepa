@@ -1,5 +1,5 @@
 import { createServerClient } from '@/lib/supabase-server';
-import { REALTIME_SYSTEM_CHANNEL, ActiveSessionData } from '@/lib/system-session-constants';
+import { REALTIME_SYSTEM_CHANNEL, SESSION_ONLINE_TOLERANCE_MS, ActiveSessionData } from '@/lib/system-session-constants';
 
 export interface SystemControlState {
   version: number;
@@ -293,8 +293,8 @@ export async function getRegisteredSessions(): Promise<ActiveSessionData[]> {
           const currentModule = parts[8];
 
           const lastActivityTime = new Date(row.last_refill).getTime();
-          // Online se teve heartbeat nos últimos 2 minutos e meio
-          const isOnline = row.tokens === 1 && now - lastActivityTime < 150000;
+          // Online se teve heartbeat na janela de tolerância (compatível com clientes em 60s ou 180s)
+          const isOnline = row.tokens === 1 && now - lastActivityTime < (SESSION_ONLINE_TOLERANCE_MS || 300000);
 
           sessions.push({
             sessionId: sessId,

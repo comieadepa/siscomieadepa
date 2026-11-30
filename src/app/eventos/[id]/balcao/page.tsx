@@ -1108,10 +1108,26 @@ export default function BalcaoPage() {
 
   useEffect(() => {
     if (!id) return;
+
+    // Atualização imediata ao retornar à aba visível
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        carregarCaixaDados();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Polling econômico a cada 120s (2 min), suspenso se aba oculta
     const interval = setInterval(() => {
-      carregarCaixaDados();
-    }, 30000);
-    return () => clearInterval(interval);
+      if (document.visibilityState === 'visible') {
+        carregarCaixaDados();
+      }
+    }, 120000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearInterval(interval);
+    };
   }, [id, carregarCaixaDados]);
 
   // ─────────────────────────────────────────────────────────

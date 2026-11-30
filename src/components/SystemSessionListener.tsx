@@ -15,6 +15,12 @@ const LOCAL_VERSION_KEY = 'siscom_app_version';
 const LAST_RELOAD_TIME_KEY = 'siscom_last_force_reload_ts';
 const LAST_TERMINATE_TIME_KEY = 'siscom_last_terminate_sessions_ts';
 const DEVICE_SESSION_ID_KEY = 'siscom_device_session_id';
+const LAST_HEARTBEAT_TS_KEY = 'siscom_last_device_heartbeat_ts';
+
+// Intervalo mínimo entre checagens REST ao alternar abas (deduplicação de foco - 30 segundos)
+const MIN_SYNC_THROTTLE_MS = 30000;
+// Intervalo mínimo entre heartbeats para o mesmo sessionId entre abas (60 segundos)
+const MIN_HEARTBEAT_DEDUP_MS = 60000;
 
 /**
  * Retorna ou gera um ID de sessão estável para o dispositivo/navegador,
@@ -101,6 +107,8 @@ export function SystemSessionListener() {
   const isExecutingReloadRef = useRef(false);
   const isExecutingLogoutRef = useRef(false);
   const presenceChannelRef = useRef<any>(null);
+  const lastSyncTimeRef = useRef<number>(0);
+  const lastHeartbeatTimeRef = useRef<number>(0);
 
   // Verifica se o cliente tem operações críticas no momento
   const isCriticalOperationActive = () => {
@@ -233,8 +241,18 @@ export function SystemSessionListener() {
   };
 
   // Envia heartbeat persistente e atualiza Presence
-  const sendHeartbeat = async () => {
+  const sendHeartbeat = async (options?: { force?: boolean }) => {
     try {
+      const now = Date.now();
+      // Deduplicação entre abas do mesmo dispositivo e limite local por aba
+      if (!options?.force) {
+        const lastLocal = lastHeartbeatTimeRef.current;
+        const lastStorage = Number(localStorage.getItem(LAST_HEARTBEAT_TS_KEY)) || 0;
+        if (now - lastLocal < MIN_HEARTBEAT_DEDUP_MS || now - lastStorage < MIN_HEARTBEAT_DEDUP_MS) {
+          return;
+        }
+      }
+
       const supabase = createClient();
       const { data: authData } = await supabase.auth.getUser();
       if (!authData?.user) return;
@@ -272,6 +290,8 @@ export function SystemSessionListener() {
 
       // 2. Enviar heartbeat persistente para a API
       try {
+        lastHeartbeatTimeRef.current = now;
+        localStorage.setItem(LAST_HEARTBEAT_TS_KEY, String(now));
         await fetch('/api/configuracoes/sessoes/heartbeat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -286,8 +306,19 @@ export function SystemSessionListener() {
   };
 
   // Checa versão e comandos pendentes via REST (ao montar, reconectar ou voltar à aba)
-  const checkVersionAndSync = async () => {
+  const checkVersionAndSync = async (options?: { force?: boolean }) => {
     try {
+      // Suspender se aba estiver oculta e não for forçado
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !options?.force) {
+        return;
+      }
+
+      const now = Date.now();
+      if (!options?.force && now - lastSyncTimeRef.current < MIN_SYNC_THROTTLE_MS) {
+        return;
+      }
+      lastSyncTimeRef.current = now;
+
       const sessionId = getOrCreateDeviceSessionId();
       const res = await fetch(`/api/system-version?session_id=${encodeURIComponent(sessionId)}`, { cache: 'no-store' });
       if (!res.ok) return;
@@ -393,36 +424,45 @@ export function SystemSessionListener() {
 
     presenceChannel.subscribe((status: string) => {
       if (status === 'SUBSCRIBED') {
-        sendHeartbeat();
+        sendHeartbeat({ force: true });
       }
     });
 
     // 3. Ouvir reconexão de rede (online) e retorno à aba (visibilitychange)
-    const handleVisibilityOrOnline = () => {
-      if (document.visibilityState === 'visible' || navigator.onLine) {
+    const handleOnline = () => {
+      // Reconexão de rede: sincroniza versão e presença imediatamente
+      checkVersionAndSync({ force: true });
+      sendHeartbeat({ force: true });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        // Ao voltar à aba: sincronização leve respeitando deduplicação de foco (30s)
         checkVersionAndSync();
         sendHeartbeat();
       }
     };
 
-    window.addEventListener('online', handleVisibilityOrOnline);
-    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // Heartbeat econômico periódico a cada PRESENCE_HEARTBEAT_INTERVAL_MS (60s)
+    // Heartbeat periódico a cada PRESENCE_HEARTBEAT_INTERVAL_MS (180s = 3 min) se a aba estiver visível
     const heartbeatInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         sendHeartbeat();
       }
     }, PRESENCE_HEARTBEAT_INTERVAL_MS);
 
-    // Intervalo de segurança para checagem de versão (a cada 2 min)
+    // Intervalo de segurança / fallback para checagem de versão (600s = 10 min) suspenso em abas ocultas
     const syncInterval = setInterval(() => {
-      checkVersionAndSync();
-    }, 120000);
+      if (document.visibilityState === 'visible') {
+        checkVersionAndSync();
+      }
+    }, 600000);
 
     return () => {
-      window.removeEventListener('online', handleVisibilityOrOnline);
-      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearInterval(heartbeatInterval);
       clearInterval(syncInterval);
       if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
