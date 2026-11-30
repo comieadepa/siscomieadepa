@@ -1311,7 +1311,8 @@ export default function BalcaoPage() {
 
       if (payload.encontrado) {
         const nome = payload.nome ?? '';
-        const conjugeJubiladoAuto = payload.lookup_kind === 'conjuge_jubilado' || !!payload.conjuge_jubilado_validado;
+        const ehPastorTitularJubilado = !!payload.jubilado;
+        const conjugeJubiladoAuto = !ehPastorTitularJubilado && (payload.lookup_kind === 'conjuge_jubilado' || !!payload.conjuge_jubilado_validado);
         setCpfStatus('encontrado');
         setMinistroEncontrado(true);
         setNomeMinistro(nome);

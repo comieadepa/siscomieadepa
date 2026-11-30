@@ -248,10 +248,11 @@ export async function GET(request: NextRequest) {
     // ── 3. Contingência secundária legada (conjuge em members com jubilado=true) ──
     const { data: conjugeRows, error: conjugeErr } = await supabase
       .from('members')
-      .select('id,name,status,jubilado,estado_civil,nome_conjuge,cpf_conjuge,data_nascimento_conjuge,supervisao_id,congregacao_id,congregacoes!congregacao_id(nome,campo_id),custom_fields')
+      .select('id,name,cpf,status,jubilado,estado_civil,nome_conjuge,cpf_conjuge,data_nascimento_conjuge,supervisao_id,congregacao_id,congregacoes!congregacao_id(nome,campo_id),custom_fields')
       .eq('jubilado', true)
       .in('status', ['active', 'ativo'])
       .eq('cpf_conjuge', cpf)
+      .neq('cpf', cpf)
       .limit(5);
 
     if (conjugeErr) {
@@ -259,6 +260,8 @@ export async function GET(request: NextRequest) {
     }
 
     const conjugeRow = (conjugeRows ?? []).find((r) => {
+      const titularCpf = onlyDigits(String((r as any).cpf || ''));
+      if (titularCpf && titularCpf === cpf) return false;
       const nomeConjuge = String((r as any).nome_conjuge || '').trim();
       const cpfConjuge = onlyDigits(String((r as any).cpf_conjuge || ''));
       const estadoCivilNorm = String((r as any).estado_civil || '')

@@ -561,10 +561,11 @@ export async function POST(
 
       const { data: rows, error: vincErr } = await supabase
         .from('members')
-        .select('id,name,jubilado,status,estado_civil,nome_conjuge,cpf_conjuge')
+        .select('id,name,cpf,jubilado,status,estado_civil,nome_conjuge,cpf_conjuge')
         .eq('jubilado', true)
         .in('status', ['active', 'ativo'])
         .eq('cpf_conjuge', cpfNorm)
+        .neq('cpf', cpfNorm)
         .limit(10);
 
       if (vincErr) {
@@ -572,6 +573,8 @@ export async function POST(
       }
 
       const match = (rows ?? []).find((r) => {
+        const titularCpf = String((r as any).cpf ?? '').replace(/\D/g, '');
+        if (titularCpf && titularCpf === cpfNorm) return false;
         const cpfConjuge = String((r as any).cpf_conjuge ?? '').replace(/\D/g, '');
         const nomeConjuge = String((r as any).nome_conjuge ?? '').trim();
         const estadoCivilNorm = String((r as any).estado_civil ?? '')
@@ -592,36 +595,7 @@ export async function POST(
       };
     };
 
-    const vinculoEsposaJubiladoTitular = (evento as any).departamento === 'AGO' && cpfLimpo
-      ? await resolverVinculoEsposaJubilado(cpfLimpo)
-      : null;
-
-    if ((evento as any).departamento === 'AGO' && vinculoEsposaJubiladoTitular) {
-      const { data: tipoEsposaJubilado } = await supabase
-        .from('evento_tipos_inscricao')
-        .select('nome, inclui_alimentacao, quantidade_refeicoes')
-        .eq('evento_id', eventoId)
-        .eq('ativo', true)
-        .ilike('nome', '%Esposa%Pastor Jubilado%')
-        .maybeSingle();
-
-      if (!tipoEsposaJubilado) {
-        return NextResponse.json(
-          { error: 'Categoria Esposa de Pastor Jubilado não está disponível para este evento.' },
-          { status: 400 },
-        );
-      }
-
-      tipoNome = tipoEsposaJubilado.nome;
-      incluiAlimentacao = !!tipoEsposaJubilado.inclui_alimentacao;
-      quantidadeRefeicoes = incluiAlimentacao ? Math.max(0, Number(tipoEsposaJubilado.quantidade_refeicoes ?? 0)) : 0;
-      vOriginal = 0;
-      vFinal = 0;
-      isGratuito = true;
-      isAsaas = false;
-      isPresencial = false;
-      recalcularPagamento();
-    }
+    let vinculoEsposaJubiladoTitular: { ministroId: string; ministroNome: string | null } | null = null;
 
     // Snapshot ministerial (AGO)
     // Snapshot ministerial (AGO)
@@ -876,11 +850,41 @@ export async function POST(
         tipoNome = tipoJubilado.nome;
         incluiAlimentacao = !!tipoJubilado.inclui_alimentacao;
         quantidadeRefeicoes = incluiAlimentacao ? Math.max(0, Number(tipoJubilado.quantidade_refeicoes ?? 0)) : 0;
-        vOriginal = Number(tipoJubilado.valor ?? vOriginal);
-        vFinal = Math.max(0, vOriginal - vDesconto);
-        isGratuito = vFinal <= 0 || formaStr === 'isento';
-        isAsaas = formaStr === 'asaas' && !isGratuito;
-        isPresencial = !isAsaas && !isGratuito;
+        vOriginal = Number(tipoJubilado.valor ?? 0);
+        vFinal = 0;
+        isGratuito = true;
+        isAsaas = false;
+        isPresencial = false;
+        recalcularPagamento();
+      }
+    } else if ((evento as any).departamento === 'AGO' && cpfLimpo && normalizarSexo(sexo) !== 'M') {
+      // Avalia vínculo conjugal com pastor jubilado apenas se NÃO for pastor titular jubilado nem sexo masculino
+      vinculoEsposaJubiladoTitular = await resolverVinculoEsposaJubilado(cpfLimpo);
+
+      if (vinculoEsposaJubiladoTitular) {
+        const { data: tipoEsposaJubilado } = await supabase
+          .from('evento_tipos_inscricao')
+          .select('nome, inclui_alimentacao, quantidade_refeicoes')
+          .eq('evento_id', eventoId)
+          .eq('ativo', true)
+          .ilike('nome', '%Esposa%Pastor Jubilado%')
+          .maybeSingle();
+
+        if (!tipoEsposaJubilado) {
+          return NextResponse.json(
+            { error: 'Categoria Esposa de Pastor Jubilado não está disponível para este evento.' },
+            { status: 400 },
+          );
+        }
+
+        tipoNome = tipoEsposaJubilado.nome;
+        incluiAlimentacao = !!tipoEsposaJubilado.inclui_alimentacao;
+        quantidadeRefeicoes = incluiAlimentacao ? Math.max(0, Number(tipoEsposaJubilado.quantidade_refeicoes ?? 0)) : 0;
+        vOriginal = 0;
+        vFinal = 0;
+        isGratuito = true;
+        isAsaas = false;
+        isPresencial = false;
         recalcularPagamento();
       }
     }

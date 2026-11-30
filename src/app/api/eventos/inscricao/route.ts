@@ -515,10 +515,11 @@ export async function POST(request: NextRequest) {
 
       const { data: rows, error: vincErr } = await supabase
         .from('members')
-        .select('id,name,jubilado,status,estado_civil,nome_conjuge,cpf_conjuge')
+        .select('id,name,cpf,jubilado,status,estado_civil,nome_conjuge,cpf_conjuge')
         .eq('jubilado', true)
         .in('status', ['active', 'ativo'])
         .eq('cpf_conjuge', cpfNorm)
+        .neq('cpf', cpfNorm)
         .limit(10);
 
       if (vincErr) {
@@ -526,6 +527,8 @@ export async function POST(request: NextRequest) {
       }
 
       const match = (rows ?? []).find((r) => {
+        const titularCpf = String((r as any).cpf ?? '').replace(/\D/g, '');
+        if (titularCpf && titularCpf === cpfNorm) return false;
         const cpfConjuge = String((r as any).cpf_conjuge ?? '').replace(/\D/g, '');
         const nomeConjuge = String((r as any).nome_conjuge ?? '').trim();
         const estadoCivilNorm = String((r as any).estado_civil ?? '')
@@ -550,11 +553,6 @@ export async function POST(request: NextRequest) {
       return resolved;
     };
 
-    let vinculoEsposaJubiladoTitular: { ministroId: string; ministroNome: string | null } | null = null;
-    if (usaTipos && evento.departamento === 'AGO' && cpfLimpoInput) {
-      vinculoEsposaJubiladoTitular = await resolverVinculoEsposaJubilado(cpfLimpoInput);
-    }
-
     let jubiladoAutomatico = false;
     if (usaTipos && evento.departamento === 'AGO' && cpfLimpoInput) {
       const { data: membroTipoAuto } = await supabase
@@ -563,6 +561,13 @@ export async function POST(request: NextRequest) {
         .eq('cpf', cpfLimpoInput)
         .maybeSingle();
       jubiladoAutomatico = !!(membroTipoAuto as any)?.jubilado;
+    }
+
+    let vinculoEsposaJubiladoTitular: { ministroId: string; ministroNome: string | null } | null = null;
+    const sexoRawTitular = String(sexo ?? '').trim().toUpperCase();
+    const sexoTitularInformado = sexoRawTitular.startsWith('M') ? 'M' : sexoRawTitular.startsWith('F') ? 'F' : '';
+    if (usaTipos && evento.departamento === 'AGO' && cpfLimpoInput && !jubiladoAutomatico && sexoTitularInformado !== 'M') {
+      vinculoEsposaJubiladoTitular = await resolverVinculoEsposaJubilado(cpfLimpoInput);
     }
 
     if (usaTipos && !tipo_inscricao && !jubiladoAutomatico && !vinculoEsposaJubiladoTitular) {
