@@ -2,13 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase-server';
 import { calcularQuorumMinisterialUnificado } from '@/lib/ago-quorum-unificado';
 
-const formatterBelemDate = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Belem',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
 async function fetchAllRows<T>(
   buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
 ): Promise<T[]> {
@@ -50,7 +43,7 @@ export async function GET(
       return NextResponse.json({ error: 'Evento não encontrado.' }, { status: 404 });
     }
 
-    const [inscricoes, checkins, consumos, hospedagens, members] = await Promise.all([
+    const [inscricoes, checkins, members] = await Promise.all([
       fetchAllRows<any>((from, to) =>
         supabase
           .from('evento_inscricoes')
@@ -62,21 +55,6 @@ export async function GET(
         supabase
           .from('evento_checkins')
           .select('id, inscricao_id, tipo_checkin, data_plenaria, created_at')
-          .eq('evento_id', eventoId)
-          .range(from, to)
-      ),
-      fetchAllRows<any>((from, to) =>
-        supabase
-          .from('evento_refeicoes_consumo')
-          .select('id, data_hora')
-          .eq('evento_id', eventoId)
-          .eq('tipo_consumo', 'refeicao')
-          .range(from, to)
-      ),
-      fetchAllRows<any>((from, to) =>
-        supabase
-          .from('evento_hospedagens')
-          .select('id, status')
           .eq('evento_id', eventoId)
           .range(from, to)
       ),
@@ -95,37 +73,72 @@ export async function GET(
     });
 
     const plenariaCheckins = checkins.filter(c => c.tipo_checkin === 'plenaria');
-    const plenariaUnicos = new Set(plenariaCheckins.map(c => c.inscricao_id).filter(Boolean)).size;
-    const credenciados = inscricoes.filter(i => i.checkin_realizado === true).length;
-    const equipeApoio = inscricoes.filter(
-      i => String(i.tipo_inscricao || '').toUpperCase().includes('EQUIPE') &&
-        ['pago', 'isento'].includes(String(i.status_pagamento || '').toLowerCase())
-    ).length;
+    const plenariaInscricaoIds = new Set(plenariaCheckins.map(c => c.inscricao_id).filter(Boolean));
+    const efetivadas = inscricoes.filter(i =>
+      ['pago', 'isento'].includes(String(i.status_pagamento || '').toLowerCase())
+    );
 
-    const hojeBelem = formatterBelemDate.format(new Date());
-    const refeicoesHoje = consumos.filter(
-      c => c.data_hora && formatterBelemDate.format(new Date(c.data_hora)) === hojeBelem
-    ).length;
+    const calcPublico = (predicate: (i: any) => boolean) => {
+      const grupo = efetivadas.filter(predicate);
+      const presentes = grupo.filter(i => plenariaInscricaoIds.has(i.id)).length;
+      const total = grupo.length;
+      const pct = total > 0 ? Math.round((presentes / total) * 1000) / 10 : 0;
+      return {
+        inscritos_efetivados: total,
+        checkins_plenaria: presentes,
+        percentual: pct,
+      };
+    };
 
-    const hospedagemCheckins = hospedagens.filter(
-      h => String(h.status || '').toLowerCase() === 'checkin' || String(h.status || '').toLowerCase() === 'hospedado'
-    ).length;
+    const aemadepa = calcPublico(i => {
+      const t = String(i.tipo_inscricao || '').toUpperCase();
+      return t.includes('ESPOSA') || t.includes('AEMADEPA');
+    });
+
+    const juventude = calcPublico(i =>
+      String(i.tipo_inscricao || '').toUpperCase().includes('JUVENTUDE')
+    );
+
+    const ultimaData = quorumCalculado.plenarias_datas[quorumCalculado.plenarias_datas.length - 1] || null;
+    const sessaoVigente = ultimaData
+      ? {
+          data_iso: ultimaData,
+          data_br: ultimaData.split('-').reverse().join('/'),
+          label: `Plenária ${ultimaData.split('-').reverse().join('/')}`,
+        }
+      : null;
+
+    const sub = quorumCalculado.destaques.subtotal_ministerial;
+    const ministrosTotal = sub.total;
+    const ministrosPresentes = ultimaData ? (sub.presentes_por_plenaria[ultimaData] ?? sub.presentes) : sub.presentes;
+    const ministrosPct = ministrosTotal > 0 ? Math.round((ministrosPresentes / ministrosTotal) * 1000) / 10 : 0;
+
+    const getPresentesSessao = (cat: typeof sub) =>
+      ultimaData ? (cat.presentes_por_plenaria[ultimaData] ?? cat.presentes) : cat.presentes;
 
     return NextResponse.json(
       {
         evento,
-        cards: {
-          inscritos_efetivados_unicos: quorumCalculado.total_geral,
-          credenciados,
-          plenaria_participantes_unicos: plenariaUnicos,
-          plenaria_checkins_acumulados: plenariaCheckins.length,
-          refeicoes_consumidas: consumos.length,
-          refeicoes_hoje: refeicoesHoje,
-          hospedagem_checkins: hospedagemCheckins,
-          equipe_apoio: equipeApoio,
-        },
         quorum_ministerial: {
-          destaques: quorumCalculado.destaques,
+          destaques: {
+            sessao_vigente: sessaoVigente,
+            ministros_elegiveis: ministrosTotal,
+            ministros_presentes_vigente: ministrosPresentes,
+            ministros_ausentes_vigente: Math.max(0, ministrosTotal - ministrosPresentes),
+            percentual_presenca_vigente: ministrosPct,
+            pastores_presidentes_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_presidentes),
+            pastores_auxiliares_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_auxiliares),
+            pastores_jubilados_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_jubilados),
+          },
+        },
+        metricas_gerais_publicos: {
+          ministros: {
+            inscritos_efetivados: ministrosTotal,
+            checkins_plenaria: ministrosPresentes,
+            percentual: ministrosPct,
+          },
+          aemadepa,
+          juventude,
         },
       },
       {
