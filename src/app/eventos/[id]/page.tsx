@@ -1214,8 +1214,7 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
   const [filtroAlim,  setFiltroAlim]  = useState('');
   const [filtroSexo,  setFiltroSexo]  = useState('');
   const [filtroTipo,  setFiltroTipo]  = useState('');
-  const [filtroCargoOficial, setFiltroCargoOficial] = useState('');
-  const [somenteEfetivadosUnicos, setSomenteEfetivadosUnicos] = useState(false);
+  const [filtroEquipe, setFiltroEquipe] = useState('');
   const [ordenacao,   setOrdenacao]   = useState<'nome' | 'campo' | 'pagamento' | null>(null);
   const [pagina,      setPagina]      = useState(1);
   const [salvando,    setSalvando]    = useState<string | null>(null);
@@ -1245,12 +1244,34 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
   const timeoutsRef = useRef<number[]>([]);
   const POR_PAG = 20;
 
-  const isCategoriaMinisterialAtiva =
-    filtroCargoOficial === 'PASTOR PRESIDENTE' ||
-    filtroCargoOficial === 'PASTOR AUXILIAR' ||
-    filtroCargoOficial === 'PASTOR JUBILADO';
+  const tipoNorm = filtroTipo.trim().toUpperCase();
+  const isOperacionalPendenteOuCancelado = filtroPag === 'pendente' || filtroPag === 'cancelado';
+  const categoriaMinisterialAtiva: '' | 'PASTOR PRESIDENTE' | 'PASTOR AUXILIAR' | 'PASTOR JUBILADO' =
+    quorumMinisterial &&
+    !isOperacionalPendenteOuCancelado &&
+    (tipoNorm === 'PASTOR PRESIDENTE' || tipoNorm === 'PASTOR AUXILIAR' || tipoNorm === 'PASTOR JUBILADO')
+      ? tipoNorm
+      : '';
+  const isCategoriaMinisterialAtiva = Boolean(categoriaMinisterialAtiva);
 
-  const efetivadosUnicosAtivo = isCategoriaMinisterialAtiva || somenteEfetivadosUnicos;
+  const efetivadosUnicosAtivo = isCategoriaMinisterialAtiva;
+  const isEquipeApoioSelecionada = !isCategoriaMinisterialAtiva && tipoNorm === 'EQUIPE DE APOIO';
+
+  const extrairTipoEquipe = (obs?: string | null) => {
+    if (!obs) return '';
+    const m = obs.match(/\[?Equipe:\s*([^\]\n|;]+)/i);
+    return m ? m[1].trim() : '';
+  };
+
+  const equipesDisponiveis = useMemo(() => {
+    const set = new Set<string>();
+    for (const i of inscricoes) {
+      if ((i.tipo_inscricao ?? '').trim().toUpperCase() !== 'EQUIPE DE APOIO') continue;
+      const eq = extrairTipoEquipe(i.observacoes);
+      if (eq) set.add(eq);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [inscricoes]);
 
   const filtrados = useMemo(() => {
     let list = inscricoes.filter(i => {
@@ -1265,15 +1286,13 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
       if (filtroHosp  && String(i.hospedagem) !== filtroHosp)     return false;
       if (filtroAlim  && String(i.alimentacao) !== filtroAlim)    return false;
       if (filtroSexo  && i.sexo !== filtroSexo)           return false;
-      // Ao selecionar uma categoria ministerial (Quórum), o filtro operacional Tipo de Inscrição é neutralizado
-      if (!isCategoriaMinisterialAtiva && filtroTipo && (i.tipo_inscricao ?? '') !== filtroTipo) return false;
-      if (filtroCargoOficial) {
-        if (filtroCargoOficial === 'NAO_MINISTERIAL') {
-          if (enr?.categoria_ministerial_oficial) return false;
-        } else {
-          if (enr?.categoria_ministerial_oficial !== filtroCargoOficial) return false;
-        }
+      // Quando categoria ministerial (Quórum) está ativa, filtra pela classificação oficial unificada (incl. Equipe de Apoio)
+      if (isCategoriaMinisterialAtiva) {
+        if (enr?.categoria_ministerial_oficial !== categoriaMinisterialAtiva) return false;
+      } else if (filtroTipo && (i.tipo_inscricao ?? '') !== filtroTipo) {
+        return false;
       }
+      if (isEquipeApoioSelecionada && filtroEquipe && extrairTipoEquipe(i.observacoes) !== filtroEquipe) return false;
       if (efetivadosUnicosAtivo) {
         if (enr) {
           if (!enr.efetivada || enr.duplicidade_logica) return false;
@@ -1301,7 +1320,7 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
     }
 
     return list;
-  }, [inscricoes, quorumMinisterial, busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, filtroCargoOficial, isCategoriaMinisterialAtiva, efetivadosUnicosAtivo, ordenacao, supervisoes, campos]);
+  }, [inscricoes, quorumMinisterial, busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, filtroEquipe, categoriaMinisterialAtiva, isCategoriaMinisterialAtiva, isEquipeApoioSelecionada, efetivadosUnicosAtivo, ordenacao, supervisoes, campos]);
 
   const resumoUnificadoLista = useMemo(() => {
     if (!quorumMinisterial) return null;
@@ -1328,7 +1347,7 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
           diretos++;
           if (isCategoriaMinisterialAtiva) {
             const tipoNorm = (i.tipo_inscricao ?? '').trim().toUpperCase();
-            if (tipoNorm !== filtroCargoOficial) {
+            if (tipoNorm !== categoriaMinisterialAtiva) {
               outraCategoriaDireta++;
             }
           }
@@ -1347,12 +1366,12 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
       duplicidades,
       pendentesOuCancel,
     };
-  }, [filtrados, quorumMinisterial, isCategoriaMinisterialAtiva, filtroCargoOficial]);
+  }, [filtrados, quorumMinisterial, isCategoriaMinisterialAtiva, categoriaMinisterialAtiva]);
 
   const totalPags = Math.max(1, Math.ceil(filtrados.length / POR_PAG));
   const paginados = filtrados.slice((pagina - 1) * POR_PAG, pagina * POR_PAG);
 
-  useEffect(() => { setPagina(1); }, [busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, filtroCargoOficial, somenteEfetivadosUnicos, ordenacao]);
+  useEffect(() => { setPagina(1); }, [busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, filtroEquipe, ordenacao]);
 
   useEffect(() => () => {
     timeoutsRef.current.forEach(t => clearTimeout(t));
@@ -1907,17 +1926,17 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
     setFiltroAlim('');
     setFiltroSexo('');
     setFiltroTipo('');
-    setFiltroCargoOficial('');
-    setSomenteEfetivadosUnicos(false);
+    setFiltroEquipe('');
   }
 
   function imprimirLista() {
-    const cargoLabel = filtroCargoOficial
-      ? ` — Quórum Oficial: ${filtroCargoOficial === 'NAO_MINISTERIAL' ? 'Não Ministerial' : filtroCargoOficial}`
+    const cargoLabel = categoriaMinisterialAtiva
+      ? ` — Quórum Oficial: ${categoriaMinisterialAtiva}`
       : '';
-    const tipoFiltroLabel = (!isCategoriaMinisterialAtiva && filtroTipo ? ` — Tipo de Inscrição: ${filtroTipo}` : '') + cargoLabel;
+    const equipeFiltroLabel = isEquipeApoioSelecionada && filtroEquipe ? ` — Tipo de Equipe: ${filtroEquipe}` : '';
+    const tipoFiltroLabel = (!isCategoriaMinisterialAtiva && filtroTipo ? ` — Tipo de Inscrição: ${filtroTipo}` : '') + equipeFiltroLabel + cargoLabel;
     const titulo = isCategoriaMinisterialAtiva
-      ? `${evento.nome} — Lista Oficial de Quórum Ministerial (${filtroCargoOficial})`
+      ? `${evento.nome} — Lista Oficial de Quórum Ministerial (${categoriaMinisterialAtiva})`
       : `${evento.nome} — Listagem de Inscritos${tipoFiltroLabel}`;
     const logoDir = getDeptLogo(evento.departamento);
     const dataHoje = new Date().toLocaleDateString('pt-BR');
@@ -1985,8 +2004,8 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
   <div class="report-title">${escHtml(titulo)}</div>
   <div class="report-meta">
     <div>${isCategoriaMinisterialAtiva && resumoUnificadoLista
-      ? `Total de ministros únicos efetivados: <strong>${resumoUnificadoLista.efetivadosUnicos}</strong> <span class="filter-badge">${escHtml(filtroCargoOficial)}: ${resumoUnificadoLista.diretos} direto(s) + ${resumoUnificadoLista.apoioExclusivo} Eq. Apoio · ${resumoUnificadoLista.credenciados} credenciado(s)</span>`
-      : `Total de registros: ${filtrados.length}${!isCategoriaMinisterialAtiva && filtroTipo ? ` <span class="filter-badge">${escHtml(filtroTipo)}</span>` : ''}`}</div>
+      ? `Total de ministros únicos efetivados: <strong>${resumoUnificadoLista.efetivadosUnicos}</strong> <span class="filter-badge">${escHtml(categoriaMinisterialAtiva)}: ${resumoUnificadoLista.diretos} direto(s) + ${resumoUnificadoLista.apoioExclusivo} Eq. Apoio · ${resumoUnificadoLista.credenciados} credenciado(s)</span>`
+      : `Total de registros: ${filtrados.length}${!isCategoriaMinisterialAtiva && filtroTipo ? ` <span class="filter-badge">${escHtml(filtroTipo)}</span>` : ''}${isEquipeApoioSelecionada && filtroEquipe ? ` <span class="filter-badge">Equipe: ${escHtml(filtroEquipe)}</span>` : ''}`}</div>
     <div>Data: ${dataHoje}</div>
   </div>
   <table>
@@ -2243,87 +2262,58 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
               <option value="M">Masculino</option>
               <option value="F">Feminino</option>
             </select>
-            {tiposDisponiveis.length > 0 && (
+            {(tiposDisponiveis.length > 0 || quorumMinisterial) && (
               <select
-                value={isCategoriaMinisterialAtiva ? '' : filtroTipo}
-                disabled={isCategoriaMinisterialAtiva}
+                value={filtroTipo}
                 onChange={e => {
                   const val = e.target.value;
                   setFiltroTipo(val);
-                  if (val && isCategoriaMinisterialAtiva) {
-                    setFiltroCargoOficial('');
+                  if (val.trim().toUpperCase() !== 'EQUIPE DE APOIO') {
+                    setFiltroEquipe('');
                   }
                 }}
                 title={isCategoriaMinisterialAtiva
-                  ? 'Neutralizado enquanto uma Categoria Ministerial (Quórum) estiver selecionada'
-                  : 'Filtro operacional por Tipo de Inscrição (ficha comercial)'}
+                  ? 'Fonte unificada ministerial oficial (members), incluindo Equipe de Apoio e excluindo pendentes, cancelados e duplicidades'
+                  : 'Filtro unificado por Tipo de Inscrição / Categoria Ministerial'}
                 className={`flex-1 sm:flex-initial border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#123b63] ${
                   isCategoriaMinisterialAtiva
-                    ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
+                    ? 'border-indigo-300 bg-indigo-50/40 text-indigo-950 font-medium focus:ring-indigo-500'
                     : 'border-gray-300 bg-white text-gray-800'
                 }`}
               >
-                <option value="">
-                  {isCategoriaMinisterialAtiva
-                    ? 'Tipo de Inscrição (neutralizado pelo Quórum)'
-                    : 'Tipo de Inscrição (Operacional)'}
-                </option>
-                {tiposDisponiveis.map(t => <option key={t} value={t}>{t}</option>)}
+                <option value="">Todos os tipos / categorias</option>
+                {quorumMinisterial ? (
+                  <>
+                    <optgroup label="Quórum Ministerial (Efetivados Únicos · incl. Apoio)">
+                      <option value="PASTOR PRESIDENTE">PASTOR PRESIDENTE</option>
+                      <option value="PASTOR AUXILIAR">PASTOR AUXILIAR</option>
+                      <option value="PASTOR JUBILADO">PASTOR JUBILADO</option>
+                    </optgroup>
+                    <optgroup label="Categorias Operacionais">
+                      {tiposDisponiveis
+                        .filter(t => {
+                          const norm = t.trim().toUpperCase();
+                          return norm !== 'PASTOR PRESIDENTE' && norm !== 'PASTOR AUXILIAR' && norm !== 'PASTOR JUBILADO';
+                        })
+                        .map(t => <option key={t} value={t}>{t}</option>)}
+                      <option value="NAO_MINISTERIAL">Não Ministerial</option>
+                    </optgroup>
+                  </>
+                ) : (
+                  tiposDisponiveis.map(t => <option key={t} value={t}>{t}</option>)
+                )}
               </select>
             )}
-            {quorumMinisterial && (
-              <>
-                <select
-                  value={filtroCargoOficial}
-                  onChange={e => {
-                    const val = e.target.value;
-                    setFiltroCargoOficial(val);
-                    if (val === 'PASTOR PRESIDENTE' || val === 'PASTOR AUXILIAR' || val === 'PASTOR JUBILADO') {
-                      setSomenteEfetivadosUnicos(true);
-                      setFiltroTipo('');
-                      if (filtroPag === 'pendente' || filtroPag === 'cancelado') {
-                        setFiltroPag('');
-                      }
-                    } else if (!val) {
-                      setSomenteEfetivadosUnicos(false);
-                    }
-                  }}
-                  className="flex-1 sm:flex-initial border border-indigo-300 rounded-lg px-3 py-2 text-sm bg-indigo-50/40 text-indigo-950 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  title="Filtra exclusivamente pela classificação ministerial oficial (members), ativando efetivados únicos e incluindo Equipe de Apoio">
-                  <option value="">Categoria Ministerial (Quórum)</option>
-                  <option value="PASTOR PRESIDENTE">Pastor Presidente (Quórum · incl. Apoio)</option>
-                  <option value="PASTOR AUXILIAR">Pastor Auxiliar (Quórum · incl. Apoio)</option>
-                  <option value="PASTOR JUBILADO">Pastor Jubilado (Quórum · incl. Apoio)</option>
-                  <option value="NAO_MINISTERIAL">Não Ministerial</option>
-                </select>
-                <label
-                  className={`inline-flex items-center gap-1.5 text-xs font-medium rounded-lg px-2.5 py-2 select-none border ${
-                    isCategoriaMinisterialAtiva
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-900 cursor-default'
-                      : 'bg-gray-50 border-gray-300 text-gray-700 cursor-pointer'
-                  }`}
-                  title={isCategoriaMinisterialAtiva ? 'Ativado automaticamente para manter paridade com o Relatório Executivo de Quórum Ministerial' : undefined}
-                >
-                  <input
-                    type="checkbox"
-                    checked={efetivadosUnicosAtivo}
-                    disabled={isCategoriaMinisterialAtiva}
-                    onChange={e => {
-                      const checked = e.target.checked;
-                      setSomenteEfetivadosUnicos(checked);
-                      if (checked && (filtroPag === 'pendente' || filtroPag === 'cancelado')) {
-                        setFiltroPag('');
-                      }
-                    }}
-                    className="rounded text-[#123b63] focus:ring-[#123b63]"
-                  />
-                  <span>
-                    {isCategoriaMinisterialAtiva
-                      ? 'Efetivados únicos (ativo no Quórum)'
-                      : 'Apenas efetivados únicos (Quórum)'}
-                  </span>
-                </label>
-              </>
+            {isEquipeApoioSelecionada && (
+              <select
+                value={filtroEquipe}
+                onChange={e => setFiltroEquipe(e.target.value)}
+                title="Filtrar por Tipo de Equipe da Equipe de Apoio"
+                className="flex-1 sm:flex-initial border border-teal-300 rounded-lg px-3 py-2 text-sm bg-teal-50/40 text-teal-950 focus:outline-none focus:ring-2 focus:ring-[#123b63]"
+              >
+                <option value="">Todas as equipes</option>
+                {equipesDisponiveis.map(eq => <option key={eq} value={eq}>{eq}</option>)}
+              </select>
             )}
             
             <div className="flex gap-3 ml-auto w-full sm:w-auto">
@@ -2343,7 +2333,7 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
             <>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-950 font-bold">
                 <span>🏛️ {resumoUnificadoLista.efetivadosUnicos}</span>
-                <span>{filtroCargoOficial} único(s) efetivado(s)</span>
+                <span>{categoriaMinisterialAtiva} único(s) efetivado(s)</span>
               </span>
               <span className="text-indigo-800 font-medium">
                 {resumoUnificadoLista.diretos} direto(s)
