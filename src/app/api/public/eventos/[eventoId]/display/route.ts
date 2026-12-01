@@ -81,12 +81,13 @@ export async function GET(
       return NextResponse.json({ error: 'Evento não encontrado.' }, { status: 404 });
     }
 
-    const [inscricoes, checkins] = await Promise.all([
+    const [inscricoes, checkins, minAtivosRes, aemAtivosRes, umaAtivosRes] = await Promise.all([
       fetchAllRows<any>((from, to) =>
         supabase
           .from('evento_inscricoes')
           .select('id, cpf, nome_inscrito, tipo_inscricao, status_pagamento, checkin_realizado, ministro_snapshot')
           .eq('evento_id', eventoId)
+          .order('id', { ascending: true })
           .range(from, to)
       ),
       fetchAllRows<any>((from, to) =>
@@ -96,9 +97,19 @@ export async function GET(
           .eq('evento_id', eventoId)
           .eq('tipo_checkin', 'plenaria')
           .eq('data_plenaria', dataSelecionada)
+          .order('id', { ascending: true })
           .range(from, to)
       ),
+      supabase.from('members').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+      supabase.from('aemadepa_associadas').select('id', { count: 'exact', head: true }).neq('status', 'inativa'),
+      supabase.from('umadespa_associados').select('id', { count: 'exact', head: true }).eq('status', 'ativo'),
     ]);
+
+    const ativosCadastrais = {
+      ministros: minAtivosRes.count ?? 0,
+      aemadepa: aemAtivosRes.count ?? 0,
+      umadespa: umaAtivosRes.count ?? 0,
+    };
 
     const members: any[] = [];
 
@@ -195,6 +206,7 @@ export async function GET(
         aemadepa,
         juventude,
       },
+      ativos_cadastrais: ativosCadastrais,
       ultimas_movimentacoes: ultimasMovimentacoes,
     };
 

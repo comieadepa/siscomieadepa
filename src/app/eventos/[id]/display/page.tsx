@@ -53,6 +53,11 @@ interface DisplayPayload {
     aemadepa: PublicoMetricas;
     juventude: PublicoMetricas;
   };
+  ativos_cadastrais?: {
+    ministros: number;
+    aemadepa: number;
+    umadespa: number;
+  };
 }
 
 type TelaDisplay = 'quorum' | 'metricas';
@@ -159,6 +164,7 @@ export default function DisplayPage() {
   const evento = dados?.evento;
   const destaques = dados?.quorum_ministerial?.destaques;
   const publicos = dados?.metricas_gerais_publicos;
+  const ativos = dados?.ativos_cadastrais;
   const conectado = !erroCarregamento && ultimaAtu !== null;
   const hojeBelem = dados?.hoje_belem || hojeBelemInicial;
   const isHoje = dataSelecionada === hojeBelem;
@@ -188,16 +194,22 @@ export default function DisplayPage() {
   const linhasMetricas = [
     {
       titulo: 'MINISTROS',
+      ativosTotal: ativos?.ministros,
+      ativosLabel: 'MINISTROS ATIVOS',
       dados: publicos?.ministros,
       badgeBg: 'bg-[#0046A8]',
     },
     {
       titulo: 'AEMADEPA',
+      ativosTotal: ativos?.aemadepa,
+      ativosLabel: 'AEMADEPA ATIVOS',
       dados: publicos?.aemadepa,
       badgeBg: 'bg-[#5B21B6]',
     },
     {
       titulo: 'JUVENTUDE COMIEADEPA',
+      ativosTotal: ativos?.umadespa,
+      ativosLabel: 'UMADESPA ATIVOS',
       dados: publicos?.juventude,
       badgeBg: 'bg-[#B45309]',
     },
@@ -479,41 +491,53 @@ export default function DisplayPage() {
                   key={linha.titulo}
                   className="flex-1 min-h-0 bg-[#061D45]/95 border border-[#008CFF]/35 rounded-2xl overflow-hidden grid grid-cols-12 items-stretch"
                 >
-                  <div className={`col-span-4 ${linha.badgeBg} px-7 flex items-center gap-4`}>
-                    <Users className="w-10 h-10 text-[#F8FAFC] shrink-0" />
-                    <span className="text-[clamp(18px,1.8vw,34px)] font-black uppercase tracking-tight leading-tight text-[#F8FAFC]">
-                      {linha.titulo}
-                    </span>
+                  <div className={`col-span-4 ${linha.badgeBg} px-6 py-3 flex flex-col justify-center`}>
+                    <div className="flex items-center gap-3">
+                      <Users className="w-9 h-9 text-white shrink-0" />
+                      <span className="text-[clamp(22px,2.2vw,44px)] font-black uppercase tracking-tight leading-none text-white">
+                        {linha.titulo}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-baseline gap-2.5 pl-12">
+                      <span
+                        className={`${robotoCondensed.className} text-[clamp(26px,2.8vw,56px)] font-black tabular-nums leading-none text-[#FFE17A]`}
+                      >
+                        {typeof linha.ativosTotal === 'number' ? fmtNum(linha.ativosTotal) : '—'}
+                      </span>
+                      <span className="text-[clamp(14px,1.55vw,32px)] font-extrabold uppercase tracking-wide text-white leading-none">
+                        {linha.ativosLabel}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/15">
-                    <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/70">
+                    <span className="text-[clamp(14px,1.65vw,34px)] font-extrabold uppercase tracking-wide text-white">
                       INSCRITOS EFETIVADOS
                     </span>
                     <span
-                      className={`${robotoCondensed.className} text-[clamp(42px,4.5vw,86px)] font-black tabular-nums leading-none mt-1 text-[#F8FAFC]`}
+                      className={`${robotoCondensed.className} text-[clamp(48px,5vw,100px)] font-black tabular-nums leading-none mt-1 text-white`}
                     >
                       {linha.dados ? fmtNum(linha.dados.inscritos_efetivados) : '—'}
                     </span>
                   </div>
 
                   <div className="col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/15">
-                    <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/70">
+                    <span className="text-[clamp(14px,1.65vw,34px)] font-extrabold uppercase tracking-wide text-white">
                       CHECK-INS NA PLENÁRIA
                     </span>
                     <span
-                      className={`${robotoCondensed.className} text-[clamp(42px,4.5vw,86px)] font-black tabular-nums leading-none mt-1 text-[#F8FAFC]`}
+                      className={`${robotoCondensed.className} text-[clamp(48px,5vw,100px)] font-black tabular-nums leading-none mt-1 text-white`}
                     >
                       {linha.dados ? fmtNum(linha.dados.checkins_plenaria) : '—'}
                     </span>
                   </div>
 
                   <div className="col-span-2 flex flex-col items-center justify-center px-4">
-                    <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/70">
+                    <span className="text-[clamp(14px,1.65vw,34px)] font-extrabold uppercase tracking-wide text-white">
                       PRESENÇA
                     </span>
                     <span
-                      className={`${robotoCondensed.className} text-[clamp(38px,3.8vw,74px)] font-black tabular-nums leading-none mt-1 text-[#00E5A0]`}
+                      className={`${robotoCondensed.className} text-[clamp(46px,4.8vw,96px)] font-black tabular-nums leading-none mt-1 text-[#00E5A0]`}
                     >
                       {linha.dados ? `${pct.toFixed(1).replace('.', ',')}%` : '—'}
                     </span>
