@@ -285,6 +285,8 @@ export default function GerenciarEventoPage() {
   const [activeTab, setActiveTab] = useState<TabId>('inscritos');
   const [encerrandoAGO, setEncerrandoAGO] = useState(false);
   const [showEncerrarModal, setShowEncerrarModal] = useState(false);
+  const [showDisplayModal, setShowDisplayModal] = useState(false);
+  const [displayLinkCopiado, setDisplayLinkCopiado] = useState(false);
   const [pausandoInscricoes, setPausandoInscricoes] = useState(false);
   const tabsTrackRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef(new Map<TabId, HTMLButtonElement | null>());
@@ -841,10 +843,12 @@ export default function GerenciarEventoPage() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition">
                   🌐 Pág. Pública
                 </a>
-                <a href={`/eventos/${id}/display`} target="_blank" rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0D2B4E] text-white hover:bg-[#0a1e38] transition">
+                <button
+                  type="button"
+                  onClick={() => { setDisplayLinkCopiado(false); setShowDisplayModal(true); }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0D2B4E] text-white hover:bg-[#0a1e38] transition cursor-pointer">
                   📺 Display
-                </a>
+                </button>
                 <a href={`/eventos/${id}/balcao`} target="_blank" rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#D9A520] text-white hover:bg-[#b8861a] transition">
                   🏪 Balcão
@@ -1138,6 +1142,65 @@ export default function GerenciarEventoPage() {
       </div>
 
       {/* ── MODAL ENCERRAR AGO ─────────────────────────────── */}
+      {showDisplayModal && evento && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowDisplayModal(false)}>
+          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#0D2B4E]">Display Ao Vivo</h3>
+                <p className="text-sm text-gray-600 mt-0.5">{evento.nome}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDisplayModal(false)}
+                className="text-gray-400 hover:text-gray-600 text-lg font-bold px-2"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+              Acesso público, sem necessidade de login (inclui Quórum Ministerial e Métricas Gerais).
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">
+                Link público permanente
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={`${typeof window !== 'undefined' ? window.location.origin : ''}/eventos/${id}/display`}
+                onFocus={e => e.currentTarget.select()}
+                className="w-full px-3 py-2 text-xs font-mono bg-gray-50 border border-gray-200 rounded-xl text-gray-800"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const url = `${window.location.origin}/eventos/${id}/display`;
+                  void navigator.clipboard.writeText(url);
+                  setDisplayLinkCopiado(true);
+                  setTimeout(() => setDisplayLinkCopiado(false), 3000);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200 transition cursor-pointer"
+              >
+                {displayLinkCopiado ? '✓ Link copiado!' : 'Copiar link'}
+              </button>
+              <a
+                href={`/eventos/${id}/display`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#0D2B4E] hover:bg-[#0a1e38] text-white transition"
+              >
+                Abrir Display ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
       {showEncerrarModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-7">
