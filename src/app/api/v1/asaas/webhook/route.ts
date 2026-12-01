@@ -5,8 +5,7 @@ import { enqueueWebhookJobs, processPendingWebhookJobs } from '@/lib/jobs/webhoo
 import { alocarLeitoParaInscricao } from '@/lib/hospedagem-alocacao-automatica';
 import { criarNotificacaoMinistro } from '@/lib/notificacoes-ministro';
 import { VALOR_CARTEIRINHA_AEMADEPA } from '@/lib/aemadepa/constants';
-import { obterDadosReciboAemadepa } from '@/lib/aemadepa/recibo-service';
-import { enviarReciboAemadepaEmail } from '@/lib/aemadepa/recibo-email-service';
+import { executarPosBaixaAemadepa } from '@/lib/aemadepa/conciliacao-service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -243,23 +242,66 @@ export async function POST(request: NextRequest) {
     }
 
     // ── Carteirinha AEMADEPA (Emissão Oficial) ──────────────────────────────
-    if (externalRef.startsWith('aemadepa_carteirinha:')) {
+    const isAemadepaExternalRef = externalRef.startsWith('aemadepa_carteirinha:');
+    let aemadepaSolicitacao: any = null;
+    let aemadepaLookupErr: any = null;
+
+    if (isAemadepaExternalRef) {
       const solicitacaoId = externalRef.replace('aemadepa_carteirinha:', '').trim();
       if (!solicitacaoId) {
         return NextResponse.json({ error: 'ID da solicitação AEMADEPA ausente' }, { status: 400 });
       }
 
-      // Busca a solicitação no banco
-      const { data: solicitacao, error: solErr } = await supabase
+      const resSol = await supabase
         .from('aemadepa_carteirinhas_solicitacoes')
         .select('id, associada_id, ministro_id, valor, via, status, asaas_payment_id, pago_em, observacoes')
         .eq('id', solicitacaoId)
         .maybeSingle();
+      aemadepaSolicitacao = resSol.data;
+      aemadepaLookupErr = resSol.error;
 
-      if (solErr || !solicitacao) {
+      // Fallback seguro: se não encontrou pelo ID da externalReference, tenta pelo asaas_payment_id
+      if (!aemadepaSolicitacao && !aemadepaLookupErr) {
+        const resByPay = await supabase
+          .from('aemadepa_carteirinhas_solicitacoes')
+          .select('id, associada_id, ministro_id, valor, via, status, asaas_payment_id, pago_em, observacoes')
+          .eq('asaas_payment_id', asaasPaymentId)
+          .maybeSingle();
+        aemadepaSolicitacao = resByPay.data;
+        aemadepaLookupErr = resByPay.error;
+      }
+    } else if (
+      !externalRef.startsWith('umadespa_carteirinha:') &&
+      !externalRef.startsWith('conec_credenciamento:') &&
+      !externalRef.startsWith('conec:')
+    ) {
+      // Fallback por asaas_payment_id caso o evento chegue sem externalReference (ex: reenvio/ajuste manual no ASAAS)
+      const resByPay = await supabase
+        .from('aemadepa_carteirinhas_solicitacoes')
+        .select('id, associada_id, ministro_id, valor, via, status, asaas_payment_id, pago_em, observacoes')
+        .eq('asaas_payment_id', asaasPaymentId)
+        .maybeSingle();
+      if (!resByPay.error && resByPay.data) {
+        aemadepaSolicitacao = resByPay.data;
+      }
+    }
+
+    if (isAemadepaExternalRef || aemadepaSolicitacao) {
+      const solicitacao = aemadepaSolicitacao;
+
+      if (aemadepaLookupErr || !solicitacao) {
         console.error('[ASAAS WEBHOOK AEMADEPA] Solicitação não encontrada:', {
-          solicitacaoId,
-          error: solErr?.message,
+          externalRef,
+          asaasPaymentId,
+          error: aemadepaLookupErr?.message,
+        });
+        void logDB({
+          acao: 'erro_critico',
+          modulo: 'secretaria',
+          entidade: 'aemadepa_webhook',
+          descricao: `Solicitação AEMADEPA não encontrada no webhook (${asaasPaymentId})`,
+          status: 'erro',
+          detalhes: { event, asaasPaymentId, externalRef, error: aemadepaLookupErr?.message || null },
         });
         return NextResponse.json({ error: 'Solicitação AEMADEPA não encontrada' }, { status: 404 });
       }
@@ -267,30 +309,92 @@ export async function POST(request: NextRequest) {
       // Validação de payment ID se já registrado
       if (solicitacao.asaas_payment_id && solicitacao.asaas_payment_id !== asaasPaymentId) {
         console.error('[ASAAS WEBHOOK AEMADEPA] Payment ID divergente:', {
-          solicitacaoId,
+          solicitacaoId: solicitacao.id,
           cadastrado: solicitacao.asaas_payment_id,
           recebido: asaasPaymentId,
+        });
+        void logDB({
+          acao: 'erro_critico',
+          modulo: 'secretaria',
+          entidade: 'aemadepa_webhook',
+          entidadeId: solicitacao.id,
+          descricao: `Payment ID divergente no webhook AEMADEPA: cadastrado ${solicitacao.asaas_payment_id}, recebido ${asaasPaymentId}`,
+          status: 'erro',
+          detalhes: { event, asaasPaymentId, cadastrado: solicitacao.asaas_payment_id, externalRef },
         });
         return NextResponse.json({ error: 'Payment ID divergente' }, { status: 400 });
       }
 
       const isPaidEvent =
         event === 'PAYMENT_CONFIRMED' ||
-        event === 'PAYMENT_RECEIVED' ||
-        event === 'PAYMENT_RECEIVED_IN_CASH';
+        event === 'PAYMENT_RECEIVED';
       const isCancelEvent =
         event === 'PAYMENT_DELETED' ||
         event === 'PAYMENT_CANCELED' ||
         event === 'PAYMENT_REFUNDED';
 
       if (isPaidEvent) {
-        // Validação estrita do valor esperado da solicitação (R$ 25,00 novo / R$ 20,00 legado)
+        // Validação de modalidade PIX (cobrança AEMADEPA PIX exige billingType === 'PIX')
+        const billingTypeRecebido = String(payment?.billingType || '').toUpperCase();
+        if (billingTypeRecebido !== 'PIX') {
+          console.error('[ASAAS WEBHOOK AEMADEPA] billingType incompatível:', {
+            solicitacaoId: solicitacao.id,
+            billingTypeRecebido,
+          });
+          void logDB({
+            acao: 'erro_critico',
+            modulo: 'secretaria',
+            entidade: 'aemadepa_webhook',
+            entidadeId: solicitacao.id,
+            descricao: `Webhook AEMADEPA bloqueado: billingType "${billingTypeRecebido || 'ausente'}" divergente de PIX`,
+            status: 'erro',
+            detalhes: { event, asaasPaymentId, billingTypeRecebido, externalRef },
+          });
+          return NextResponse.json({ error: 'Modalidade de pagamento incompatível (esperado PIX)' }, { status: 422 });
+        }
+
+        // Validação de identidade de externalReference quando presente no payload
+        const expectedAemadepaRef = `aemadepa_carteirinha:${solicitacao.id}`;
+        if (externalRef && externalRef !== expectedAemadepaRef) {
+          console.error('[ASAAS WEBHOOK AEMADEPA] externalReference divergente:', {
+            solicitacaoId: solicitacao.id,
+            esperado: expectedAemadepaRef,
+            recebido: externalRef,
+          });
+          void logDB({
+            acao: 'erro_critico',
+            modulo: 'secretaria',
+            entidade: 'aemadepa_webhook',
+            entidadeId: solicitacao.id,
+            descricao: `externalReference divergente no webhook AEMADEPA: esperado ${expectedAemadepaRef}, recebido ${externalRef}`,
+            status: 'erro',
+            detalhes: { event, asaasPaymentId, expectedAemadepaRef, externalRef },
+          });
+          return NextResponse.json({ error: 'externalReference divergente' }, { status: 422 });
+        }
+
+        // Validação estrita do valor integral em centavos (zero tolerância)
         const valorRecebido = Number(payment?.value || 0);
         const valorEsperado = Number(solicitacao.valor || VALOR_CARTEIRINHA_AEMADEPA);
-        if (Math.abs(valorRecebido - valorEsperado) > 0.05) {
+        const valorRecebidoCentavos = Math.round(valorRecebido * 100);
+        const valorEsperadoCentavos = Math.round(valorEsperado * 100);
+        if (
+          valorEsperadoCentavos <= 0 ||
+          valorRecebidoCentavos <= 0 ||
+          valorRecebidoCentavos !== valorEsperadoCentavos
+        ) {
           console.error('[ASAAS WEBHOOK AEMADEPA] Valor divergente do esperado da carteirinha:', {
             recebido: valorRecebido,
             esperado: valorEsperado,
+          });
+          void logDB({
+            acao: 'erro_critico',
+            modulo: 'secretaria',
+            entidade: 'aemadepa_webhook',
+            entidadeId: solicitacao.id,
+            descricao: `Valor divergente no webhook AEMADEPA: recebido R$ ${valorRecebido.toFixed(2)}, esperado R$ ${valorEsperado.toFixed(2)}`,
+            status: 'erro',
+            detalhes: { event, asaasPaymentId, externalRef, valorRecebido, valorEsperado },
           });
           return NextResponse.json({ error: 'Valor divergente' }, { status: 422 });
         }
@@ -303,46 +407,97 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ received: true, status: 'already_processed' });
         }
 
-        const dataPagamento = paymentDate || new Date().toISOString();
+        const dataPagamento = payment?.paymentDate || payment?.confirmedDate || payment?.clientPaymentDate || new Date().toISOString();
+        const agoraIso = new Date().toISOString();
 
-        // Tratamento de Pagamento Tardio: se o pedido estava cancelado ou expirado,
-        // verifica antes se a associada não abriu um novo pedido ativo nesse ínterim.
-        let novoStatus = 'pago';
-        let obsAdicional = '';
-
+        // Política estrita: NÃO reativa automaticamente solicitações canceladas; sinaliza para análise administrativa
         if (solicitacao.status === 'cancelada') {
-          const { data: outroPedidoAtivo } = await supabase
-            .from('aemadepa_carteirinhas_solicitacoes')
-            .select('id, via, status')
-            .eq('associada_id', solicitacao.associada_id)
-            .in('status', ['processando_cobranca', 'aguardando_pagamento', 'pago', 'em_impressao', 'impressa'])
-            .neq('id', solicitacao.id)
-            .maybeSingle();
+          const marcaTardio = `[PAGAMENTO TARDIO EM SOLICITAÇÃO CANCELADA — ANÁLISE ADMINISTRATIVA]`;
+          const jaSinalizado = Boolean(solicitacao.observacoes && solicitacao.observacoes.includes(marcaTardio));
 
-          if (outroPedidoAtivo) {
-            // Se já existe outro pedido em andamento, preserva o registro financeiro
-            // mas não colide o status de produção ativo
-            obsAdicional = ` [PAGAMENTO TARDIO RECEBIDO] Valor quitado via ASAAS (${asaasPaymentId}), porém associada já possui ${outroPedidoAtivo.via}ª via ativa (${outroPedidoAtivo.status}). Registrar compensação na Secretaria.`;
-            novoStatus = 'cancelada'; // mantém sem ativar conflito de produção, mas registra pago_em
-          } else {
-            obsAdicional = ` [PAGAMENTO TARDIO REATIVADO] Pedido reativado pelo webhook após quitação tardia via ASAAS (${asaasPaymentId}).`;
-            novoStatus = 'pago';
+          if (!jaSinalizado) {
+            const obsTardio = `${marcaTardio} Pagamento PIX confirmado via ASAAS (${asaasPaymentId}, R$ ${valorRecebido.toFixed(2)}, data: ${dataPagamento}). Solicitação mantida como cancelada até deliberação administrativa.`;
+            const novasObs = solicitacao.observacoes ? `${solicitacao.observacoes}\n${obsTardio}` : obsTardio;
+
+            await supabase
+              .from('aemadepa_carteirinhas_solicitacoes')
+              .update({
+                observacoes: novasObs,
+                updated_at: agoraIso,
+              })
+              .eq('id', solicitacao.id)
+              .eq('status', 'cancelada');
+
+            after(async () => {
+              const asyncClient = createServerClient();
+              void logDB({
+                acao: 'pagamento_tardio_cancelada',
+                modulo: 'secretaria',
+                entidade: 'aemadepa_carteirinhas_solicitacoes',
+                entidadeId: solicitacao.id,
+                descricao: `Pagamento PIX recebido no ASAAS (${asaasPaymentId}) para solicitação cancelada — mantida cancelada para análise administrativa`,
+                status: 'aviso',
+                detalhes: {
+                  solicitacaoId: solicitacao.id,
+                  associadaId: solicitacao.associada_id,
+                  asaasPaymentId,
+                  valorRecebido,
+                  dataPagamento,
+                  event,
+                },
+              });
+
+              try {
+                const { data: notifExiste } = await asyncClient
+                  .from('admin_notifications')
+                  .select('id')
+                  .eq('type', 'aemadepa_pagamento_tardio')
+                  .contains('data', { solicitacao_id: solicitacao.id })
+                  .maybeSingle();
+
+                if (!notifExiste) {
+                  await asyncClient.from('admin_notifications').insert({
+                    type: 'aemadepa_pagamento_tardio',
+                    title: 'AEMADEPA: Pagamento em Solicitação Cancelada (Análise Necessária)',
+                    message: `Pagamento PIX (${asaasPaymentId}) recebido no ASAAS para a solicitação cancelada ${solicitacao.id}. O pedido NÃO foi reativado automaticamente.`,
+                    data: {
+                      solicitacao_id: solicitacao.id,
+                      associada_id: solicitacao.associada_id,
+                      asaas_payment_id: asaasPaymentId,
+                      valor: valorRecebido,
+                      data_pagamento: dataPagamento,
+                      link: '/aemadepa',
+                    },
+                    is_read: false,
+                  });
+                }
+              } catch (notifErr: any) {
+                console.error('[ASAAS WEBHOOK AEMADEPA] Falha ao alertar pagamento tardio:', notifErr?.message);
+              }
+            });
           }
+
+          return NextResponse.json({
+            received: true,
+            solicitacaoId: solicitacao.id,
+            status: 'cancelada_analise_administrativa',
+          });
         }
 
-        // Atualização atômica idempotente com trava condicional (lock pessimista/otimista no UPDATE):
-        // Garante que se PAYMENT_CONFIRMED e PAYMENT_RECEIVED chegarem simultâneos, apenas a 1ª requisição altera a linha.
+        // Atualização atômica idempotente com trava condicional (somente pendentes ativos):
+        // Garante que se PAYMENT_CONFIRMED, PAYMENT_RECEIVED ou conciliação manual chegarem simultâneos, apenas a 1ª altera a linha.
         const { data: solAtualizada, error: updErr } = await supabase
           .from('aemadepa_carteirinhas_solicitacoes')
           .update({
-            status: novoStatus,
+            status: 'pago',
             asaas_payment_id: asaasPaymentId,
+            forma_pagamento: 'pix_asaas',
             pago_em: dataPagamento,
-            observacoes: solicitacao.observacoes ? `${solicitacao.observacoes}${obsAdicional}` : obsAdicional.trim(),
-            updated_at: new Date().toISOString(),
+            conciliado_em: agoraIso,
+            updated_at: agoraIso,
           })
           .eq('id', solicitacao.id)
-          .in('status', ['aguardando_pagamento', 'processando_cobranca', 'cancelada'])
+          .in('status', ['aguardando_pagamento', 'processando_cobranca'])
           .select('id')
           .maybeSingle();
 
@@ -357,105 +512,19 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ received: true, status: 'already_processed_concurrent' });
         }
 
-        // Auditoria e notificação em background para responder imediatamente (< 200ms)
+        // Auditoria, notificação administrativa e recibo automático com deduplicação unificada em background (< 200ms)
         after(async () => {
-          const asyncClient = createServerClient();
-          void logDB({
-            acao: 'baixa_financeira',
-            modulo: 'secretaria',
-            entidade: 'aemadepa_carteirinhas_solicitacoes',
-            entidadeId: solicitacao.id,
-            descricao: `Pagamento de Carteirinha AEMADEPA (${solicitacao.via}ª Via) confirmado via ASAAS: R$ ${valorEsperado.toFixed(2)}`,
-            status: 'sucesso',
-            detalhes: {
-              solicitacaoId: solicitacao.id,
-              associadaId: solicitacao.associada_id,
-              ministroId: solicitacao.ministro_id,
-              via: solicitacao.via,
-              valor: valorRecebido,
-              asaasPaymentId,
-              event,
-              pagoEm: dataPagamento,
-            },
+          await executarPosBaixaAemadepa({
+            solicitacaoId: solicitacao.id,
+            associadaId: solicitacao.associada_id,
+            ministroId: solicitacao.ministro_id,
+            via: Number(solicitacao.via || 1),
+            valor: valorRecebido || valorEsperado,
+            asaasPaymentId,
+            pagoEm: dataPagamento,
+            origem: 'webhook',
+            eventoAsaas: event,
           });
-
-          // Notificação administrativa para a Secretaria
-          try {
-            const { data: associada } = await asyncClient
-              .from('aemadepa_associadas')
-              .select('nome')
-              .eq('id', solicitacao.associada_id)
-              .maybeSingle();
-
-            const nomeAssociada = associada?.nome || 'Associada';
-
-            await asyncClient.from('admin_notifications').insert({
-              type: 'aemadepa_carteirinha',
-              title: 'Nova Carteirinha AEMADEPA Pronta para Impressão',
-              message: `Pagamento confirmado da ${solicitacao.via}ª via da carteirinha de ${nomeAssociada}. Disponível na fila de impressão da Secretaria.`,
-              data: {
-                solicitacao_id: solicitacao.id,
-                associada_id: solicitacao.associada_id,
-                ministro_id: solicitacao.ministro_id,
-                nome_associada: nomeAssociada,
-                via: solicitacao.via,
-                link: '/secretaria/aemadepa',
-              },
-              is_read: false,
-            });
-          } catch (notifErr: any) {
-            console.error('[ASAAS WEBHOOK AEMADEPA] Falha ao registrar notificação administrativa:', notifErr.message);
-          }
-
-          // Emissão e envio automático do Recibo Institucional AEMADEPA via Resend (em background com deduplicação)
-          try {
-            // Checa preventivamente se já houve envio com sucesso anotado nas observações para evitar disparo duplo em eventuais corridas
-            const { data: solAtualRec } = await asyncClient
-              .from('aemadepa_carteirinhas_solicitacoes')
-              .select('observacoes')
-              .eq('id', solicitacao.id)
-              .maybeSingle();
-
-            const jaEnviado = solAtualRec?.observacoes && solAtualRec.observacoes.includes('[Recibo Automático Emitido em');
-
-            if (jaEnviado) {
-              console.log(`[ASAAS WEBHOOK AEMADEPA] Recibo da solicitação ${solicitacao.id} já foi enviado anteriormente. Deduplicação aplicada.`);
-            } else {
-              const resDadosRecibo = await obterDadosReciboAemadepa(solicitacao.id);
-              if (resDadosRecibo.ok && resDadosRecibo.dados) {
-                const resEnvio = await enviarReciboAemadepaEmail(resDadosRecibo.dados);
-                const dataHoraStr = new Date().toLocaleString('pt-BR', { timeZone: 'America/Belem' });
-                const msgHistorico = resEnvio.sucesso
-                  ? `[Recibo Automático Emitido em ${dataHoraStr}] Nº ${resDadosRecibo.dados.numeroRecibo} enviado para ${resEnvio.destinatario} (ID: ${resEnvio.messageId || 'simulado'})`
-                  : `[Recibo Automático - Tentativa em ${dataHoraStr}] Nº ${resDadosRecibo.dados.numeroRecibo} para ${resEnvio.destinatario}: ${resEnvio.erro}`;
-
-                const obsBase = solAtualRec?.observacoes || '';
-                const novasObs = obsBase ? `${obsBase}\n${msgHistorico}` : msgHistorico;
-
-                await asyncClient
-                  .from('aemadepa_carteirinhas_solicitacoes')
-                  .update({ observacoes: novasObs, updated_at: new Date().toISOString() })
-                  .eq('id', solicitacao.id);
-
-                void logDB({
-                  acao: 'enviar_email',
-                  modulo: 'secretaria',
-                  entidade: 'aemadepa_recibo',
-                  entidadeId: solicitacao.id,
-                  descricao: `Recibo automático ${resDadosRecibo.dados.numeroRecibo} processado via webhook para ${resEnvio.destinatario}`,
-                  status: resEnvio.sucesso ? 'sucesso' : 'erro',
-                  detalhes: {
-                    solicitacaoId: solicitacao.id,
-                    numeroRecibo: resDadosRecibo.dados.numeroRecibo,
-                    destinatario: resEnvio.destinatario,
-                    sucesso: resEnvio.sucesso,
-                  },
-                });
-              }
-            }
-          } catch (reciboErr: any) {
-            console.error('[ASAAS WEBHOOK AEMADEPA] Falha ao emitir recibo automático:', reciboErr.message);
-          }
         });
 
         return NextResponse.json({ received: true, solicitacaoId: solicitacao.id, status: 'pago' });

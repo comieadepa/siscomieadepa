@@ -569,56 +569,93 @@ export async function executarHomologacaoUnificada(params: {
 // Pré-visualização de Regularização de Homologados Órfãos (com CPF normalizado)
 // ---------------------------------------------------------------------------
 
+export interface DivergenciaRegularizacao {
+  campo: string;
+  processo: string;
+  ministro: string;
+  bloqueante: boolean;
+}
+
 export async function listarElegiveisRegularizacao(supabase: SupabaseClient) {
-  const { data: elegiveis, error } = await supabase
+  const { data: homologados, error } = await supabase
     .from('consagracao_registros')
-    .select('id, numero_processo, nome, cpf, tipo_registro, categoria_registro, cargo_pretendido, data_nascimento, data_processo')
+    .select('id, numero_processo, nome, cpf, tipo_registro, categoria_registro, cargo_pretendido, data_nascimento, data_processo, member_id, matricula, homologado_em')
     .eq('status_processo', 'homologar')
-    .is('member_id', null)
     .order('numero_processo', { ascending: false });
 
   if (error) {
     throw new Error(error.message);
   }
 
-  const rows = elegiveis || [];
+  const rows = homologados || [];
   if (rows.length === 0) return [];
 
-  // Coletar todas as variações possíveis de CPF (normalizado 11 dígitos, sem zeros, mascarado e original)
+  // Coletar todas as variações possíveis de CPF + member_ids já vinculados
   const cpfVariantes = new Set<string>();
+  const linkedMemberIds = new Set<string>();
   for (const r of rows) {
+    if (r.member_id) linkedMemberIds.add(String(r.member_id));
     for (const v of variantesCpfBusca(r.cpf)) {
       cpfVariantes.add(v);
     }
   }
 
-  let existingMembers: any[] = [];
-  const variantesList = Array.from(cpfVariantes);
+  const existingMembersMap = new Map<string, any>();
   const chunkSize = 100;
+
+  const linkedIdsList = Array.from(linkedMemberIds);
+  for (let i = 0; i < linkedIdsList.length; i += chunkSize) {
+    const chunk = linkedIdsList.slice(i, i + chunkSize);
+    const { data } = await supabase
+      .from('members')
+      .select('id, name, cpf, matricula, data_nascimento, status, cargo_ministerial')
+      .in('id', chunk);
+    for (const m of data || []) existingMembersMap.set(m.id, m);
+  }
+
+  const variantesList = Array.from(cpfVariantes);
   for (let i = 0; i < variantesList.length; i += chunkSize) {
     const chunk = variantesList.slice(i, i + chunkSize);
     const { data } = await supabase
       .from('members')
       .select('id, name, cpf, matricula, data_nascimento, status, cargo_ministerial')
       .in('cpf', chunk);
-    if (data) existingMembers = existingMembers.concat(data);
+    for (const m of data || []) existingMembersMap.set(m.id, m);
   }
 
+  const allMatchedMembers = Array.from(existingMembersMap.values());
   const membersByCpfNorm = new Map<string, any[]>();
-  for (const m of existingMembers) {
+  for (const m of allMatchedMembers) {
     const c = normalizarCpfDigitos(m.cpf);
     if (!c) continue;
     if (!membersByCpfNorm.has(c)) membersByCpfNorm.set(c, []);
     membersByCpfNorm.get(c)!.push(m);
   }
 
+  // Buscar histórico ministerial dos membros encontrados para detectar histórico ausente/incompleto
+  const historyByMemberId = new Map<string, any[]>();
+  const allMemberIds = allMatchedMembers.map((m) => m.id);
+  for (let i = 0; i < allMemberIds.length; i += chunkSize) {
+    const chunk = allMemberIds.slice(i, i + chunkSize);
+    const { data: histRows } = await supabase
+      .from('member_history')
+      .select('id, member_id, tipo, titulo, origem, referencia_id, descricao')
+      .in('member_id', chunk);
+    for (const h of histRows || []) {
+      const mid = String(h.member_id);
+      if (!historyByMemberId.has(mid)) historyByMemberId.set(mid, []);
+      historyByMemberId.get(mid)!.push(h);
+    }
+  }
+
   const elegiveisIds = rows.map((r) => r.id);
   const docsCount: Record<string, number> = {};
-  if (elegiveisIds.length > 0) {
+  for (let i = 0; i < elegiveisIds.length; i += chunkSize) {
+    const chunk = elegiveisIds.slice(i, i + chunkSize);
     const { data: dbDocs } = await supabase
       .from('candidato_documentos')
       .select('candidato_id')
-      .in('candidato_id', elegiveisIds);
+      .in('candidato_id', chunk);
 
     for (const doc of dbDocs || []) {
       const cid = String(doc.candidato_id);
@@ -626,45 +663,285 @@ export async function listarElegiveisRegularizacao(supabase: SupabaseClient) {
     }
   }
 
-  return rows.map((r) => {
+  const mapped = rows.map((r) => {
     const cpfNorm = normalizarCpfDigitos(r.cpf);
-    const matches = cpfNorm ? membersByCpfNorm.get(cpfNorm) || [] : [];
+    const cpfMatches = cpfNorm ? membersByCpfNorm.get(cpfNorm) || [] : [];
+    const linkedMember = r.member_id ? existingMembersMap.get(String(r.member_id)) || null : null;
 
+    let ministroExistente: any = linkedMember;
     let conflitoIdentidade: string | null = null;
-    let ministroExistente: any = null;
 
-    if (matches.length > 1) {
-      conflitoIdentidade = `Múltiplos cadastros em ministros com o mesmo CPF (${cpfNorm}).`;
-    } else if (matches.length === 1) {
-      ministroExistente = matches[0];
+    if (!ministroExistente) {
+      if (cpfMatches.length > 1) {
+        conflitoIdentidade = `Múltiplos cadastros em ministros com o mesmo CPF (${cpfNorm}).`;
+      } else if (cpfMatches.length === 1) {
+        ministroExistente = cpfMatches[0];
+      } else if (normalizarTipoRegistro(r.tipo_registro) === 'progressao') {
+        conflitoIdentidade = 'Processo de progressão exige um ministro previamente cadastrado na Secretaria.';
+      }
+    }
+
+    const divergencias: DivergenciaRegularizacao[] = [];
+    if (ministroExistente) {
       const check = validarIdentidadeCandidatoEMembro(r, ministroExistente);
       if (!check.ok) {
         conflitoIdentidade = check.error;
       }
-    } else if (normalizarTipoRegistro(r.tipo_registro) === 'progressao') {
-      conflitoIdentidade = 'Processo de progressão exige um ministro previamente cadastrado na Secretaria.';
+
+      const cpfMemNorm = normalizarCpfDigitos(ministroExistente.cpf);
+      if (cpfNorm && cpfMemNorm && cpfNorm !== cpfMemNorm) {
+        divergencias.push({
+          campo: 'CPF',
+          processo: String(r.cpf || '—'),
+          ministro: String(ministroExistente.cpf || '—'),
+          bloqueante: true,
+        });
+      }
+      if (!nomesIdentidadeCompativel(r.nome, ministroExistente.name)) {
+        divergencias.push({
+          campo: 'Nome',
+          processo: String(r.nome || '—'),
+          ministro: String(ministroExistente.name || '—'),
+          bloqueante: true,
+        });
+      }
+      const nascProc = String(r.data_nascimento || '').slice(0, 10);
+      const nascMem = String(ministroExistente.data_nascimento || '').slice(0, 10);
+      if (nascProc && nascMem && nascProc !== nascMem) {
+        divergencias.push({
+          campo: 'Data de Nascimento',
+          processo: nascProc,
+          ministro: nascMem,
+          bloqueante: true,
+        });
+      }
+
+      const matProc = String(r.matricula || '').trim();
+      const matMem = String(ministroExistente.matricula || '').trim();
+      if (matMem && (!matProc || matProc !== matMem)) {
+        divergencias.push({
+          campo: 'Matrícula',
+          processo: matProc || '(ausente)',
+          ministro: matMem,
+          bloqueante: false,
+        });
+      }
     }
 
-    const statusPrevisto = conflitoIdentidade
-      ? 'Bloqueado (Divergência)'
-      : ministroExistente
-      ? 'Vincular e Atualizar'
-      : 'Criar Novo Ministro';
+    // Avaliar histórico ministerial
+    let historicoStatus: 'completo' | 'incompleto' | 'ausente' = 'ausente';
+    if (ministroExistente) {
+      const mHist = historyByMemberId.get(String(ministroExistente.id)) || [];
+      const consagEntries = mHist.filter(
+        (h) =>
+          h.referencia_id === `consagracao:${r.id}:homologacao` ||
+          h.referencia_id === `consagracao:${r.id}:regularizacao_assistida` ||
+          h.tipo === 'Consagração' ||
+          h.tipo === 'consagracao'
+      );
+      if (consagEntries.length === 0) {
+        historicoStatus = 'ausente';
+        divergencias.push({
+          campo: 'Histórico',
+          processo: 'Sem registro de homologação',
+          ministro: 'Ausente em member_history',
+          bloqueante: false,
+        });
+      } else if (
+        consagEntries.some((h) => String(h.descricao || '').includes('Registro COMIEADEPA: —')) &&
+        !mHist.some((h) => h.referencia_id === `consagracao:${r.id}:regularizacao_assistida`)
+      ) {
+        historicoStatus = 'incompleto';
+        divergencias.push({
+          campo: 'Histórico',
+          processo: 'Registro COMIEADEPA: —',
+          ministro: `Matrícula ${ministroExistente.matricula || '—'} sem complemento`,
+          bloqueante: false,
+        });
+      } else {
+        historicoStatus = 'completo';
+      }
+    }
+
+    const isOrfao = !r.member_id;
+    const precisaAjuste = isOrfao || divergencias.length > 0 || Boolean(conflitoIdentidade);
+    const bloqueado = Boolean(conflitoIdentidade) || divergencias.some((d) => d.bloqueante);
+
+    let acaoRecomendada = 'Regularizado';
+    if (bloqueado) {
+      acaoRecomendada = 'Bloqueado (Resolver divergência de identidade)';
+    } else if (isOrfao && ministroExistente) {
+      acaoRecomendada = 'Vincular Ministro e Atualizar';
+    } else if (isOrfao) {
+      acaoRecomendada = 'Criar Novo Ministro';
+    } else if (divergencias.length > 0) {
+      acaoRecomendada = 'Sincronizar Matrícula / Complementar Histórico';
+    }
 
     return {
       ...r,
       possui_documentos: (docsCount[r.id] || 0) > 0,
       existe_ministro_mesmo_cpf: Boolean(ministroExistente),
       conflito_identidade: conflitoIdentidade,
+      divergencias,
+      historico_status: historicoStatus,
+      bloqueado_lote: bloqueado,
+      pode_regularizar_individual: !bloqueado && precisaAjuste,
+      precisa_ajuste: precisaAjuste,
       ministro_existente_info: ministroExistente
         ? {
             id: ministroExistente.id,
             name: ministroExistente.name,
+            cpf: ministroExistente.cpf,
             matricula: ministroExistente.matricula,
+            data_nascimento: ministroExistente.data_nascimento,
+            cargo_ministerial: ministroExistente.cargo_ministerial,
             status: ministroExistente.status,
           }
         : null,
-      status_previsto: statusPrevisto,
+      status_previsto: acaoRecomendada,
+      acao_recomendada: acaoRecomendada,
     };
   });
+
+  // Retorna apenas processos homologados que possuem alguma pendência ou divergência
+  return mapped.filter((item) => item.precisa_ajuste);
+}
+
+export async function regularizarProcessoIndividualAssistido(params: {
+  supabase: SupabaseClient;
+  processoId: string;
+  usuarioId: string;
+  usuarioEmail?: string | null;
+}) {
+  const { supabase, processoId, usuarioId } = params;
+  const usuarioEmail = params.usuarioEmail || usuarioId;
+
+  const { data: proc, error: procErr } = await supabase
+    .from('consagracao_registros')
+    .select('*')
+    .eq('id', processoId)
+    .maybeSingle();
+
+  if (procErr || !proc) {
+    return {
+      ok: false,
+      httpStatus: 404,
+      code: 'PROCESSO_NAO_ENCONTRADO',
+      error: procErr?.message || 'Processo de consagração não encontrado.',
+    };
+  }
+
+  if (proc.status_processo !== 'homologar') {
+    return {
+      ok: false,
+      httpStatus: 400,
+      code: 'NAO_ELEGIVEL_REGULARIZACAO',
+      error: 'Apenas processos com status Homologado podem ser regularizados nesta aba. Processos Deferidos devem seguir Processar → Homologar.',
+    };
+  }
+
+  // Caso 1: Homologado órfão (member_id IS NULL) -> usa a engine atômica completa
+  if (!proc.member_id) {
+    return executarHomologacaoUnificada({
+      supabase,
+      processoId,
+      usuarioId,
+      usuarioEmail,
+      modo: 'regularizacao',
+    });
+  }
+
+  // Caso 2: Homologado já vinculado -> valida identidade e sincroniza apenas matrícula do processo e histórico
+  const { data: member, error: memErr } = await supabase
+    .from('members')
+    .select('id, name, cpf, matricula, data_nascimento, status, cargo_ministerial')
+    .eq('id', proc.member_id)
+    .maybeSingle();
+
+  if (memErr || !member) {
+    return {
+      ok: false,
+      httpStatus: 404,
+      code: 'MINISTRO_VINCULADO_NAO_ENCONTRADO',
+      error: 'O ministro vinculado ao processo não foi encontrado na tabela oficial.',
+    };
+  }
+
+  const check = validarIdentidadeCandidatoEMembro(proc, member);
+  if (!check.ok) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      code: check.code,
+      error: check.error,
+    };
+  }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const matOficial = String(member.matricula || '').trim();
+  const matProc = String(proc.matricula || '').trim();
+
+  // Preserva integralmente os dados oficiais de `members`; atualiza apenas `consagracao_registros.matricula`
+  if (matOficial && matProc !== matOficial) {
+    const { error: updErr } = await supabase
+      .from('consagracao_registros')
+      .update({
+        matricula: matOficial,
+        updated_at: nowIso,
+      })
+      .eq('id', processoId);
+
+    if (updErr) {
+      return {
+        ok: false,
+        httpStatus: 500,
+        code: 'ERRO_ATUALIZAR_PROCESSO',
+        error: `Erro ao sincronizar matrícula no processo: ${updErr.message}`,
+      };
+    }
+  }
+
+  // Complementar histórico ministerial de forma idempotente
+  const refAssistida = `consagracao:${processoId}:regularizacao_assistida`;
+  const { data: existsHist } = await supabase
+    .from('member_history')
+    .select('id')
+    .eq('member_id', member.id)
+    .eq('origem', 'consagracao')
+    .eq('referencia_id', refAssistida)
+    .maybeSingle();
+
+  if (!existsHist) {
+    await supabase.from('member_history').insert({
+      member_id: member.id,
+      tipo: 'consagracao',
+      titulo: 'Regularização Assistida de Processo',
+      descricao:
+        `Vínculo e matrícula do processo regularizados pela Secretaria.\n` +
+        `• Número do Processo: ${proc.numero_processo || '—'}\n` +
+        `• Registro COMIEADEPA: ${matOficial || '—'}\n` +
+        `• Operador: ${usuarioEmail}\n` +
+        `• Data: ${now.toLocaleString('pt-BR')}`,
+      origem: 'consagracao',
+      referencia_id: refAssistida,
+      usuario_id: usuarioId,
+      usuario_nome: usuarioEmail,
+      ocorrencia: nowIso.split('T')[0],
+    } as any);
+  }
+
+  return {
+    ok: true,
+    httpStatus: 200,
+    idempotente: Boolean(existsHist) && matProc === matOficial,
+    acaoMembro: 'nenhuma' as const,
+    memberId: member.id,
+    matricula: matOficial || null,
+    uniqueId: null,
+    driveFolderId: proc.drive_folder_id || null,
+    warnings: [],
+    updatedProcess: { ...proc, matricula: matOficial || proc.matricula },
+  };
 }

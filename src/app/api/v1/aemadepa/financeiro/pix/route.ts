@@ -124,7 +124,6 @@ export async function POST(request: NextRequest) {
     }
 
     // 3. Integração com Gateway ASAAS
-    const externalReference = `aemadepa_carteirinha:${solicitacao.id}`;
     let paymentId = solicitacao.asaas_payment_id;
     let customerId = solicitacao.asaas_customer_id;
     let pixCopiaCola = solicitacao.pix_copia_cola;
@@ -133,7 +132,7 @@ export async function POST(request: NextRequest) {
 
     // Se ainda não tinha cobrança emitida, busca reconciliação ou gera nova
     if (!paymentId) {
-      const cobrancaExistente = await findAsaasPaymentByExternalReference(externalReference);
+      const cobrancaExistente = await findAsaasPaymentByExternalReference(solicitacao.id);
       if (cobrancaExistente?.paymentId) {
         paymentId = cobrancaExistente.paymentId;
         customerId = cobrancaExistente.customerId;

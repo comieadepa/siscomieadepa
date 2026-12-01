@@ -18,39 +18,54 @@ export type TipoRelatorioExecutivo =
 
 export interface ItemQuorumMinisterial {
   categoria: string;
+  eh_ministerial?: boolean;
   inscritos_diretos: number;
   redistribuidos_apoio: number;
+  diretos_com_apoio_duplicado?: number;
+  isentos_e_desconto_integral?: number;
+  duplicidades_deduplicadas?: number;
   total_consolidado: number;
   confirmados: number;
   presentes_plenaria: number;
+  presentes_por_plenaria?: Record<string, number>;
+}
+
+export interface DestaqueQuorumCategoria {
+  diretos: number;
+  redistribuidos_apoio: number;
+  diretos_com_apoio_duplicado?: number;
+  isentos_e_desconto_integral?: number;
+  duplicidades_deduplicadas?: number;
+  total: number;
+  confirmados: number;
+  presentes: number;
+  presentes_por_plenaria?: Record<string, number>;
 }
 
 export interface QuorumMinisterialData {
   total_geral: number;
+  total_efetivados_registros?: number;
+  total_duplicidades_deduplicadas?: number;
+  total_pendentes_desconsiderados?: number;
+  total_cancelados_desconsiderados?: number;
+  plenarias_datas?: string[];
   destaques: {
-    pastores_presidentes: {
-      diretos: number;
-      redistribuidos_apoio: number;
-      total: number;
-      confirmados: number;
-      presentes: number;
-    };
-    pastores_auxiliares: {
-      diretos: number;
-      redistribuidos_apoio: number;
-      total: number;
-      confirmados: number;
-      presentes: number;
-    };
-    subtotal_ministerial: {
-      diretos: number;
-      redistribuidos_apoio: number;
-      total: number;
-      confirmados: number;
-      presentes: number;
-    };
+    pastores_presidentes: DestaqueQuorumCategoria;
+    pastores_auxiliares: DestaqueQuorumCategoria;
+    pastores_jubilados?: DestaqueQuorumCategoria;
+    subtotal_ministerial: DestaqueQuorumCategoria;
   };
+  tabela_ministerial?: ItemQuorumMinisterial[];
   tabela: ItemQuorumMinisterial[];
+  divergencias_cadastrais?: Array<{
+    tipo: string;
+    inscricao_id: string;
+    nome_inscrito: string;
+    cpf_final: string | null;
+    tipo_inscricao: string | null;
+    categoria_atribuida: string | null;
+    detalhe: string;
+  }>;
 }
 
 export interface DashboardExecutivoData {
@@ -478,109 +493,174 @@ function renderizarInscricoes(doc: jsPDF, data: DashboardExecutivoData, startY: 
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// SEÇÃO: RELATÓRIO EXECUTIVO DE QUÓRUM MINISTERIAL (CARGO EFETIVO REAL)
+// SEÇÃO: RELATÓRIO EXECUTIVO DE QUÓRUM MINISTERIAL (FONTE UNIFICADA)
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderizarQuorumMinisterial(doc: jsPDF, data: DashboardExecutivoData, startY: number): number {
   const qData = data.quorum_ministerial;
   let y = desenharTituloSecao(
     doc,
     startY,
-    'QUÓRUM MINISTERIAL & CLASSIFICAÇÃO EFETIVA DE CARGOS',
-    'Classificação oficial dos participantes por cargo efetivo real, com redistribuição auditada da Equipe de Apoio.'
+    'QUÓRUM MINISTERIAL OFICIAL (3 CATEGORIAS OFICIAIS)',
+    'Classificação unificada pelo cadastro oficial de ministros (members), com deduplicação lógica e consolidação da Equipe de Apoio.'
   );
 
-  // Se houver dados de destaque no topo:
+  // Cards de destaque nas 3 categorias ministeriais oficiais + total ministerial
   if (qData?.destaques) {
     const d = qData.destaques;
+    const pj = d.pastores_jubilados ?? { diretos: 0, redistribuidos_apoio: 0, total: 0, confirmados: 0, presentes: 0 };
     const cardsDestaque: KpiItem[] = [
       {
         label: 'Pastores Presidentes',
         value: fmtNum(d.pastores_presidentes.total),
-        sub: `${fmtNum(d.pastores_presidentes.diretos)} diretos + ${fmtNum(d.pastores_presidentes.redistribuidos_apoio)} apoio`,
+        sub: `${fmtNum(d.pastores_presidentes.diretos)} dir. + ${fmtNum(d.pastores_presidentes.redistribuidos_apoio)} apoio`,
         highlight: true,
       },
       {
         label: 'Pastores Auxiliares',
         value: fmtNum(d.pastores_auxiliares.total),
-        sub: `${fmtNum(d.pastores_auxiliares.diretos)} diretos + ${fmtNum(d.pastores_auxiliares.redistribuidos_apoio)} apoio`,
+        sub: `${fmtNum(d.pastores_auxiliares.diretos)} dir. + ${fmtNum(d.pastores_auxiliares.redistribuidos_apoio)} apoio`,
       },
       {
-        label: 'Subtotal Ministerial',
+        label: 'Pastores Jubilados',
+        value: fmtNum(pj.total),
+        sub: `${fmtNum(pj.diretos)} dir. + ${fmtNum(pj.redistribuidos_apoio)} apoio`,
+      },
+      {
+        label: 'Total Ministerial',
         value: fmtNum(d.subtotal_ministerial.total),
-        sub: 'Presidentes + Auxiliares',
+        sub: `${fmtNum(d.subtotal_ministerial.confirmados)} cred. · ${fmtNum(d.subtotal_ministerial.presentes)} plen.`,
         highlight: true,
       },
       {
-        label: 'Presença Efetiva',
-        value: fmtNum(d.subtotal_ministerial.presentes),
-        sub: `${d.subtotal_ministerial.total > 0 ? ((d.subtotal_ministerial.presentes / d.subtotal_ministerial.total) * 100).toFixed(1) : 0}% em plenária`,
-      },
-      {
-        label: 'Total Geral do Evento',
+        label: 'Participantes Únicos',
         value: fmtNum(qData.total_geral),
-        sub: 'Base Homologada Oficial',
+        sub: 'Base Efetivada (Pago/Isento)',
       },
     ];
 
     y = desenharKpiGrid(doc, y, cardsDestaque);
   }
 
-  // Tabela Analítica de Quórum
+  // Tabela 1: Quórum Ministerial Oficial (exclusivamente as 3 categorias oficiais)
+  const itensMin = qData?.tabela_ministerial ?? (qData?.tabela ?? []).filter((it) =>
+    ['PASTOR PRESIDENTE', 'PASTOR AUXILIAR', 'PASTOR JUBILADO'].includes(it.categoria)
+  );
+  const plenDatas = qData?.plenarias_datas ?? data.evento.plenarias_datas ?? [];
+
+  const minTotalDir = itensMin.reduce((s, r) => s + r.inscritos_diretos, 0);
+  const minTotalApoio = itensMin.reduce((s, r) => s + r.redistribuidos_apoio, 0);
+  const minTotalUnicos = itensMin.reduce((s, r) => s + r.total_consolidado, 0);
+  const minTotalCred = itensMin.reduce((s, r) => s + r.confirmados, 0);
+  const minTotalPres = itensMin.reduce((s, r) => s + r.presentes_plenaria, 0);
+
+  const headMin = [
+    'Categoria Ministerial Oficial',
+    'Diretos',
+    'Apoio Excl.',
+    'Únicos Efet.',
+    'Credenc.',
+    'Pres. (≥1 Plen.)',
+    ...plenDatas.map((d) => `Plen. ${d.slice(8, 10)}/${d.slice(5, 7)}`),
+  ];
+
+  const bodyMin = itensMin.map((item) => [
+    item.categoria,
+    fmtNum(item.inscritos_diretos),
+    item.redistribuidos_apoio > 0 ? `+${fmtNum(item.redistribuidos_apoio)}` : '0',
+    fmtNum(item.total_consolidado),
+    fmtNum(item.confirmados),
+    fmtNum(item.presentes_plenaria),
+    ...plenDatas.map((d) => fmtNum(item.presentes_por_plenaria?.[d] ?? 0)),
+  ]);
+
+  bodyMin.push([
+    'TOTAL MINISTERIAL (3 CATEGORIAS)',
+    fmtNum(minTotalDir),
+    fmtNum(minTotalApoio),
+    fmtNum(minTotalUnicos),
+    fmtNum(minTotalCred),
+    fmtNum(minTotalPres),
+    ...plenDatas.map((d) =>
+      fmtNum(itensMin.reduce((s, r) => s + (r.presentes_por_plenaria?.[d] ?? 0), 0))
+    ),
+  ]);
+
+  autoTable(doc, {
+    startY: y,
+    head: [headMin],
+    body: bodyMin,
+    theme: 'striped',
+    styles: { fontSize: 7, cellPadding: 1.8, textColor: SLATE_DARK },
+    headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: BG_ALT },
+    didParseCell: (dataCell) => {
+      if (dataCell.row.index === bodyMin.length - 1) {
+        dataCell.cell.styles.fontStyle = 'bold';
+        dataCell.cell.styles.fillColor = [224, 231, 255];
+        dataCell.cell.styles.textColor = NAVY_COLOR;
+      }
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  const tableMinEnd = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable;
+  y = tableMinEnd.finalY + 5;
+
+  // Tabela 2: Consolidado Geral do Evento (todas as categorias efetivadas, deduplicadas)
   const itens = qData?.tabela ?? [];
   const totalDiretos = itens.reduce((s, r) => s + r.inscritos_diretos, 0);
   const totalApoio = itens.reduce((s, r) => s + r.redistribuidos_apoio, 0);
   const totalGeral = itens.reduce((s, r) => s + r.total_consolidado, 0);
+  const totalCredenciados = itens.reduce((s, r) => s + r.confirmados, 0);
   const totalPresentes = itens.reduce((s, r) => s + r.presentes_plenaria, 0);
 
   const bodyQuorum = itens.map(item => {
     const percTotal = totalGeral > 0 ? ((item.total_consolidado / totalGeral) * 100).toFixed(1) + '%' : '0%';
-    const percPresenca = item.total_consolidado > 0 ? ((item.presentes_plenaria / item.total_consolidado) * 100).toFixed(1) + '%' : '0%';
     return [
       item.categoria,
       fmtNum(item.inscritos_diretos),
       item.redistribuidos_apoio > 0 ? `+${fmtNum(item.redistribuidos_apoio)}` : '—',
       fmtNum(item.total_consolidado),
       percTotal,
+      fmtNum(item.confirmados),
       fmtNum(item.presentes_plenaria),
-      percPresenca,
     ];
   });
 
-  // Linha totalizadora
   bodyQuorum.push([
-    'TOTAL GERAL CONSOLIDADO',
+    'TOTAL GERAL DE PARTICIPANTES ÚNICOS',
     fmtNum(totalDiretos),
     fmtNum(totalApoio),
     fmtNum(totalGeral),
     '100.0%',
+    fmtNum(totalCredenciados),
     fmtNum(totalPresentes),
-    totalGeral > 0 ? ((totalPresentes / totalGeral) * 100).toFixed(1) + '%' : '0%',
   ]);
 
   autoTable(doc, {
     startY: y,
     head: [[
-      'Categoria Efetiva',
+      'Categoria Consolidada do Evento',
       'Insc. Diretas',
-      'Redistrib. Apoio',
-      'Total Efetivo',
-      '% Quórum',
-      'Presença Plen.',
-      '% Presença',
+      'Apoio Excl.',
+      'Total Único',
+      '% Evento',
+      'Credenciados',
+      'Pres. Plen.',
     ]],
     body: bodyQuorum,
     theme: 'striped',
     styles: { fontSize: 7, cellPadding: 1.8, textColor: SLATE_DARK },
-    headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+    headStyles: { fillColor: [30, 58, 95], textColor: [255, 255, 255], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: BG_ALT },
     columnStyles: {
-      0: { cellWidth: 58, fontStyle: 'bold' },
+      0: { cellWidth: 62, fontStyle: 'bold' },
       1: { cellWidth: 20, halign: 'right' },
-      2: { cellWidth: 24, halign: 'right' },
-      3: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+      2: { cellWidth: 20, halign: 'right' },
+      3: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
       4: { cellWidth: 18, halign: 'right' },
       5: { cellWidth: 22, halign: 'right' },
-      6: { cellWidth: 18, halign: 'right' },
+      6: { cellWidth: 20, halign: 'right' },
     },
     didParseCell: (dataCell) => {
       if (dataCell.row.index === bodyQuorum.length - 1) {
@@ -595,10 +675,14 @@ function renderizarQuorumMinisterial(doc: jsPDF, data: DashboardExecutivoData, s
   const lastTable = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable;
   y = lastTable.finalY + 3;
 
+  const dupsDedup = qData?.total_duplicidades_deduplicadas ?? 0;
+  const pendDesc = qData?.total_pendentes_desconsiderados ?? 0;
+  const divsCount = qData?.divergencias_cadastrais?.length ?? 0;
+
   y = desenharNotaMetodologica(
     doc,
     y,
-    '* Critério de Auditoria Ministerial: Este relatório apura o cargo ministerial efetivo dos participantes cruzando a base de inscrições homologadas com o cadastro oficial de ministros (ID, matrícula e CPF validado) e vínculos conjugais auditados. Os integrantes da Equipe de Apoio foram integralmente redistribuídos entre seus cargos legítimos ou mantidos em categoria operacional própria, garantindo que o universo consolidado permaneça rigorosamente inalterado.'
+    `* Critério Institucional Unificado: Quórum ministerial composto exclusivamente por 3 categorias oficiais (PASTOR PRESIDENTE, PASTOR AUXILIAR — incluindo Evangelistas enquadrados nessa categoria — e PASTOR JUBILADO), considerando somente inscrições efetivadas (pagas, isentas ou com desconto integral) e desconsiderando pendentes (${fmtNum(pendDesc)}) e canceladas. Identidades ministeriais com múltiplos registros efetivados foram deduplicadas logicamente (${fmtNum(dupsDedup)} registro(s) excedente(s) consolidado(s) sem exclusão física), unificando credenciamento e presenças por plenária. Integrantes não ministeriais da Equipe de Apoio não compõem o quórum ministerial. Divergências cadastrais sinalizadas para conferência da Secretaria: ${fmtNum(divsCount)}. Este demonstrativo apresenta contagem fática de efetivados, credenciados e presentes, sem presumir elegibilidade estatutária para votação.`
   );
 
   return y + 3;

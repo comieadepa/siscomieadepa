@@ -486,6 +486,9 @@ export default function AemadepaPage() {
         {abaAtiva === 'pedidos' ? (
           <PainelPedidosAemadepa
             ref={painelPedidosRef}
+            onPagamentoConciliado={() => {
+              void carregarDados();
+            }}
             onImprimirCarteirinha={(assoc, ped) => {
               setPedidoCartaoAtivo(ped || null);
               setAssociadaCartao({

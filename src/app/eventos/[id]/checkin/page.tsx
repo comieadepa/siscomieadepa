@@ -2673,16 +2673,20 @@ export default function CheckinMobilePage() {
             </div>
           </div>
 
-          {/* Contador de Check-ins Badge */}
+          {/* Contador de Check-ins / Refeições Hoje Badge */}
           <button
-            onClick={() => setHistoricoOpen(true)}
+            onClick={() => (modoCheckin === 'refeitorio' ? abrirControleRefeicoes() : setHistoricoOpen(true))}
             className="bg-[#08101E] border border-white/10 hover:border-emerald-400/40 rounded-2xl px-2.5 sm:px-3 py-1.5 flex flex-col items-end transition shrink-0"
           >
             <span className="text-[9px] text-slate-400 uppercase tracking-widest font-semibold leading-none">
-              Check-ins
+              {modoCheckin === 'refeitorio' ? 'Refeições Hoje' : 'Check-ins'}
             </span>
             <span className="text-sm sm:text-base font-black text-emerald-400 leading-none mt-1">
-              {totalCheckins}
+              {modoCheckin === 'refeitorio'
+                ? (operadorLocal
+                    ? (dadosRefeicoes?.restaurantes?.find(r => r.id === operadorLocal.id)?.total_hoje ?? 0)
+                    : (dadosRefeicoes?.total_hoje ?? 0))
+                : totalCheckins}
             </span>
           </button>
         </div>
@@ -3154,11 +3158,25 @@ export default function CheckinMobilePage() {
                     {/* Botão de Consultar / Check-in */}
                     <button
                       onClick={() => void consultarInscricao(ins.qr_code || ins.id)}
-                      disabled={processando}
-                      className="w-full bg-slate-800 hover:bg-emerald-500 hover:text-white text-slate-200 py-2.5 px-3 rounded-xl text-xs font-semibold border border-white/10 transition active:scale-95 flex items-center justify-center gap-1.5"
+                      disabled={processando || Boolean(operadorLocal && !operadorLocal.ativo)}
+                      className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold border transition flex items-center justify-center gap-1.5 ${
+                        operadorLocal && !operadorLocal.ativo
+                          ? 'bg-slate-800/60 text-slate-500 border-white/5 cursor-not-allowed'
+                          : processando
+                            ? 'bg-emerald-700/70 text-emerald-100 border-emerald-500/30 cursor-wait'
+                            : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400/30 shadow-lg shadow-emerald-950/40 active:scale-95'
+                      }`}
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>{modoCheckin === 'refeitorio' ? 'Registrar Refeição' : 'Registrar Presença'}</span>
+                      <span>
+                        {operadorLocal && !operadorLocal.ativo
+                          ? 'Local Inativo'
+                          : processando
+                            ? 'Processando...'
+                            : modoCheckin === 'refeitorio'
+                              ? 'Registrar Refeição'
+                              : 'Registrar Presença'}
+                      </span>
                     </button>
                   </div>
                 );

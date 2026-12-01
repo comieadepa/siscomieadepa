@@ -3,16 +3,19 @@ import { createServerClient } from '@/lib/supabase-server';
 import { requireModuleAccess } from '@/lib/auth/require-auth';
 import { logDB } from '@/lib/audit';
 import {
-  executarHomologacaoUnificada,
   listarElegiveisRegularizacao,
+  regularizarProcessoIndividualAssistido,
 } from '@/lib/consagracao-homologacao';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/v1/secretaria/consagracao/regularizar-homologados
- * Retorna a lista de processos homologados órfãos (status_processo = 'homologar' AND member_id IS NULL),
- * já com busca por CPF normalizado e sinalização de conflitos de identidade.
+ * Retorna processos homologados que necessitam de regularização assistida:
+ * - Sem vínculo ministerial (member_id IS NULL)
+ * - Matrícula ausente ou divergente no processo
+ * - Divergência de identidade (CPF, nome, nascimento)
+ * - Histórico ministerial ausente ou incompleto
  */
 export async function GET(request: NextRequest) {
   const auth = await requireModuleAccess(request, 'secretaria');
@@ -29,7 +32,8 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/v1/secretaria/consagracao/regularizar-homologados
- * Executa a regularização em lote usando a MESMA engine transacional atômica da homologação normal.
+ * - Com { processo_id }: executa regularização assistida individual.
+ * - Sem processo_id: executa em lote apenas para itens sem conflito de identidade.
  */
 export async function POST(request: NextRequest) {
   const auth = await requireModuleAccess(request, 'secretaria');
@@ -39,22 +43,71 @@ export async function POST(request: NextRequest) {
   const userId = auth.ctx.user.id;
   const userEmail = auth.ctx.user.email || 'Admin';
 
-  const { data: elegiveis, error } = await supabase
-    .from('consagracao_registros')
-    .select('id, numero_processo, nome')
-    .eq('status_processo', 'homologar')
-    .is('member_id', null)
-    .order('created_at', { ascending: true });
+  const body = await request.json().catch(() => ({} as Record<string, any>));
+  const processoId = typeof body?.processo_id === 'string' ? body.processo_id.trim() : '';
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  // Modo individual assistido
+  if (processoId) {
+    const res = await regularizarProcessoIndividualAssistido({
+      supabase,
+      processoId,
+      usuarioId: userId,
+      usuarioEmail: userEmail,
+    });
+
+    if (!res.ok) {
+      return NextResponse.json(
+        { error: res.error, code: res.code },
+        { status: res.httpStatus }
+      );
+    }
+
+    const resWarnings = res.warnings ?? [];
+    void logDB({
+      userId,
+      userEmail,
+      acao: 'regularizar_homologado_individual',
+      modulo: 'secretaria',
+      entidade: 'consagracao_registros',
+      entidadeId: processoId,
+      status: resWarnings.length > 0 ? 'aviso' : 'sucesso',
+      descricao: `Regularização assistida individual executada para o processo ${processoId} (Matrícula: ${res.matricula || '—'}).`,
+      detalhes: {
+        processo_id: processoId,
+        member_id: res.memberId,
+        matricula: res.matricula,
+        acao_membro: res.acaoMembro,
+        idempotente: res.idempotente,
+        warnings: resWarnings,
+      },
+      request,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      idempotente: res.idempotente,
+      member_id: res.memberId,
+      matricula: res.matricula,
+      acao_membro: res.acaoMembro,
+      warnings: resWarnings,
+      data: res.updatedProcess,
+    });
   }
 
-  if (!elegiveis || elegiveis.length === 0) {
+  // Modo em lote: processa apenas itens elegíveis sem conflito de identidade
+  let elegiveis: any[] = [];
+  try {
+    elegiveis = await listarElegiveisRegularizacao(supabase);
+  } catch (err: any) {
+    return NextResponse.json({ error: err?.message || 'Erro ao listar elegíveis.' }, { status: 500 });
+  }
+
+  if (elegiveis.length === 0) {
     return NextResponse.json({
       ok: true,
       regularizados: 0,
       ignorados: 0,
+      bloqueados: 0,
       erros: 0,
       avisos: [],
       erros_detalhes: [],
@@ -64,26 +117,29 @@ export async function POST(request: NextRequest) {
 
   let regularizados = 0;
   let ignorados = 0;
+  let bloqueados = 0;
   let erros = 0;
   const errosLog: string[] = [];
   const avisosLog: string[] = [];
 
   for (const item of elegiveis) {
-    const res = await executarHomologacaoUnificada({
+    if (item.bloqueado_lote || item.conflito_identidade) {
+      bloqueados += 1;
+      errosLog.push(`${item.nome} (${item.numero_processo || '—'}): Bloqueado por conflito de identidade — ${item.conflito_identidade}`);
+      continue;
+    }
+
+    const res = await regularizarProcessoIndividualAssistido({
       supabase,
       processoId: item.id,
       usuarioId: userId,
       usuarioEmail: userEmail,
-      modo: 'regularizacao',
     });
 
     if (!res.ok) {
       erros += 1;
       errosLog.push(`${item.nome} (${item.numero_processo || '—'}): ${res.error}`);
-      // Se a migration ainda não foi aplicada no banco, interrompe o lote imediatamente
-      if (res.code === 'MIGRATION_PENDENTE') {
-        break;
-      }
+      if (res.code === 'MIGRATION_PENDENTE') break;
       continue;
     }
 
@@ -93,10 +149,8 @@ export async function POST(request: NextRequest) {
       regularizados += 1;
     }
 
-    if (res.warnings.length > 0) {
-      for (const w of res.warnings) {
-        avisosLog.push(`${item.nome} (${item.numero_processo || '—'}): ${w}`);
-      }
+    for (const w of res.warnings ?? []) {
+      avisosLog.push(`${item.nome} (${item.numero_processo || '—'}): ${w}`);
     }
   }
 
@@ -107,11 +161,12 @@ export async function POST(request: NextRequest) {
     modulo: 'secretaria',
     entidade: 'consagracao_registros',
     entidadeId: 'rotina_regularizacao',
-    status: erros > 0 ? 'aviso' : 'sucesso',
-    descricao: `Rotina unificada de Regularização de Homologados executada. Regularizados: ${regularizados}, Ignorados: ${ignorados}, Erros: ${erros}.`,
+    status: erros > 0 || bloqueados > 0 ? 'aviso' : 'sucesso',
+    descricao: `Rotina unificada de Regularização executada. Regularizados: ${regularizados}, Ignorados: ${ignorados}, Bloqueados: ${bloqueados}, Erros: ${erros}.`,
     detalhes: {
       regularizados,
       ignorados,
+      bloqueados,
       erros,
       erros_detalhes: errosLog,
       avisos: avisosLog,
@@ -123,6 +178,7 @@ export async function POST(request: NextRequest) {
     ok: true,
     regularizados,
     ignorados,
+    bloqueados,
     erros,
     erros_detalhes: errosLog,
     avisos: avisosLog,

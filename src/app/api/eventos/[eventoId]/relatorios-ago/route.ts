@@ -129,12 +129,8 @@ export async function GET(
       .eq('evento_id', eventoId);
     totalAusentesConsolidado = ausentes ?? 0;
   } else {
-    // Calcula frequência em tempo real com base nos check-ins
-    const { data: allCheckins } = await supabase
-      .from('evento_checkins')
-      .select('inscricao_id, data_plenaria, tipo_checkin')
-      .eq('tipo_checkin', 'plenaria')
-      .eq('evento_id', eventoId);
+    // Calcula frequência em tempo real com base nos check-ins (já paginados em checkinsAll)
+    const allCheckins = checkinsAll.filter(ck => ck.tipo_checkin === 'plenaria');
 
     const cfg = (evento.configuracoes_ago ?? {}) as Record<string, unknown>;
     const configPlenarias = Array.isArray(cfg.plenarias_datas) ? (cfg.plenarias_datas as string[]) : [];
@@ -142,7 +138,7 @@ export async function GET(
     let plenariasDatas = configPlenarias;
     if (plenariasDatas.length === 0) {
       const datasUnicas = new Set<string>();
-      for (const ck of allCheckins ?? []) {
+      for (const ck of allCheckins) {
         if (ck.tipo_checkin === 'plenaria' && ck.data_plenaria) {
           datasUnicas.add(ck.data_plenaria);
         }
@@ -153,28 +149,31 @@ export async function GET(
 
     if (totalPlenarias > 0 && (totalInscritos ?? 0) > 0) {
       const presencasPorInscricao = new Map<string, Set<string>>();
-      for (const ck of allCheckins ?? []) {
+      for (const ck of allCheckins) {
         if (!ck.inscricao_id || !ck.data_plenaria) continue;
         if (!presencasPorInscricao.has(ck.inscricao_id)) presencasPorInscricao.set(ck.inscricao_id, new Set());
         presencasPorInscricao.get(ck.inscricao_id)!.add(ck.data_plenaria);
       }
 
-      const { data: inscIds } = await supabase
-        .from('evento_inscricoes')
-        .select('id')
-        .eq('evento_id', eventoId)
-        .neq('status_pagamento', 'cancelado');
+      const inscIds = await fetchAllRows<{ id: string }>((from, to) =>
+        supabase
+          .from('evento_inscricoes')
+          .select('id')
+          .eq('evento_id', eventoId)
+          .in('status_pagamento', ['pago', 'isento'])
+          .range(from, to),
+      );
 
       let somaPercentual = 0;
       let countAusentes  = 0;
-      for (const i of inscIds ?? []) {
+      for (const i of inscIds) {
         const presencas  = presencasPorInscricao.get(i.id)?.size ?? 0;
         const percentual = Math.round((presencas / totalPlenarias) * 10000) / 100;
         somaPercentual  += percentual;
         if (percentual < 100) countAusentes++;
       }
 
-      const n = (inscIds ?? []).length;
+      const n = inscIds.length;
       if (n > 0) frequenciaMedia = Math.round((somaPercentual / n) * 100) / 100;
       totalAusentesConsolidado = countAusentes;
     }
@@ -183,15 +182,18 @@ export async function GET(
   const incs = totalInscritos ?? 0;
   void incs; // used in total_ausentes_plenaria below
 
-  // Contagem de inscritos de Campos Missionários
-  const { data: inscricoesMissionario } = await supabase
-    .from('evento_inscricoes')
-    .select('ministro_snapshot')
-    .eq('evento_id', eventoId)
-    .neq('status_pagamento', 'cancelado');
+  // Contagem de inscritos de Campos Missionários (paginado para evitar teto de 1.000)
+  const inscricoesMissionario = await fetchAllRows<{ ministro_snapshot: Record<string, unknown> | null }>((from, to) =>
+    supabase
+      .from('evento_inscricoes')
+      .select('ministro_snapshot')
+      .eq('evento_id', eventoId)
+      .in('status_pagamento', ['pago', 'isento'])
+      .range(from, to),
+  );
 
   let totalCampoMissionario = 0;
-  for (const ins of inscricoesMissionario ?? []) {
+  for (const ins of inscricoesMissionario) {
     const snap = ins.ministro_snapshot as Record<string, unknown> | null;
     if (snap?.is_campo_missionario === true) totalCampoMissionario++;
   }

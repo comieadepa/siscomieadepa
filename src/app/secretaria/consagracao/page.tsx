@@ -318,6 +318,41 @@ export default function ConsagracaoPage() {
   const [errosReg, setErrosReg] = useState<string[]>([]);
   const [sucessoReg, setSucessoReg] = useState('');
   const [executandoReg, setExecutandoReg] = useState(false);
+  const [regularizandoId, setRegularizandoId] = useState<string | null>(null);
+
+  const handleRegularizarIndividual = async (c: any) => {
+    if (executandoReg || regularizandoId || c.bloqueado_lote) return;
+    const confirmMsg =
+      `Confirmar regularização assistida do processo ${c.numero_processo || '—'} (${c.nome})?\n\n` +
+      `Ação recomendada: ${c.acao_recomendada || c.status_previsto}\n` +
+      `Os dados oficiais já consolidados em Dados de Ministros serão preservados.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setRegularizandoId(c.id);
+    setErrosReg([]);
+    setSucessoReg('');
+    try {
+      const res = await authenticatedFetch('/api/v1/secretaria/consagracao/regularizar-homologados', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ processo_id: c.id }),
+      });
+      const payload = await res.json().catch(() => null as any);
+      if (res.ok && payload?.ok) {
+        setSucessoReg(
+          `Processo ${c.numero_processo || ''} regularizado com sucesso (Matrícula: ${payload.matricula || '—'}).`
+        );
+        loadInitialData();
+        carregarCandidatosRegularizacao();
+      } else {
+        setErrosReg([payload?.error || 'Erro ao regularizar processo individualmente.']);
+      }
+    } catch {
+      setErrosReg(['Erro de conexão ao regularizar processo individualmente.']);
+    } finally {
+      setRegularizandoId(null);
+    }
+  };
 
   const carregarCandidatosRegularizacao = async () => {
     setLoadingReg(true);
@@ -3454,55 +3489,82 @@ export default function ConsagracaoPage() {
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="bg-gray-100 border-b border-gray-200 text-gray-700">
-                      <th className="px-3 py-2 text-left font-semibold">Nº Processo</th>
-                      <th className="px-3 py-2 text-left font-semibold">Nome</th>
-                      <th className="px-3 py-2 text-left font-semibold">CPF</th>
-                      <th className="px-3 py-2 text-left font-semibold">Categoria</th>
-                      <th className="px-3 py-2 text-left font-semibold">Cargo</th>
-                      <th className="px-3 py-2 text-center font-semibold">Possui Docs?</th>
-                      <th className="px-3 py-2 text-left font-semibold">Ministro no Cadastro?</th>
-                      <th className="px-3 py-2 text-left font-semibold">Status Previsto</th>
+                      <th className="px-3 py-2 text-left font-semibold">Dados do Processo</th>
+                      <th className="px-3 py-2 text-left font-semibold">Cadastro Oficial do Ministro</th>
+                      <th className="px-3 py-2 text-left font-semibold">Divergências</th>
+                      <th className="px-3 py-2 text-left font-semibold">Ação Recomendada</th>
+                      <th className="px-3 py-2 text-right font-semibold">Ação</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {candidatosReg.map((c, i) => (
-                      <tr key={i} className="border-b border-gray-150 hover:bg-gray-50 text-gray-700">
-                        <td className="px-3 py-2.5 font-bold">{c.numero_processo || '—'}</td>
-                        <td className="px-3 py-2.5 font-semibold uppercase">{c.nome}</td>
-                        <td className="px-3 py-2.5">{c.cpf || '—'}</td>
-                        <td className="px-3 py-2.5">{c.categoria_registro || 'CONSAGRAÇÃO'}</td>
-                        <td className="px-3 py-2.5">{c.cargo_pretendido || '—'}</td>
-                        <td className="px-3 py-2.5 text-center">
-                          <span className={`px-2 py-0.5 rounded font-bold ${c.possui_documentos ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                            {c.possui_documentos ? 'Sim' : 'Não'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {c.conflito_identidade ? (
-                            <span className="text-red-700 font-semibold block" title={c.conflito_identidade}>
-                              🚫 {c.conflito_identidade}
+                    {candidatosReg.map((c, i) => {
+                      const mInfo = c.ministro_existente_info;
+                      const divs = Array.isArray(c.divergencias) ? c.divergencias : [];
+                      return (
+                        <tr key={c.id || i} className="border-b border-gray-150 hover:bg-gray-50 text-gray-700 align-top">
+                          <td className="px-3 py-2.5 space-y-0.5">
+                            <div className="font-bold text-gray-900">{c.numero_processo || '—'} • <span className="uppercase">{c.nome}</span></div>
+                            <div className="text-gray-600">CPF: {c.cpf || '—'} | Nasc.: {c.data_nascimento || '—'}</div>
+                            <div className="text-gray-600">Matrícula Proc.: <strong>{c.matricula || '(ausente)'}</strong> | Cargo: {c.cargo_pretendido || '—'}</div>
+                          </td>
+                          <td className="px-3 py-2.5 space-y-0.5">
+                            {mInfo ? (
+                              <>
+                                <div className="font-semibold text-gray-900 uppercase">{mInfo.name}</div>
+                                <div className="text-gray-600">CPF: {mInfo.cpf || '—'} | Nasc.: {mInfo.data_nascimento || '—'}</div>
+                                <div className="text-gray-600">Matrícula Oficial: <strong>{mInfo.matricula || '—'}</strong> | Cargo: {mInfo.cargo_ministerial || '—'}</div>
+                              </>
+                            ) : (
+                              <span className="text-gray-400 italic">Não localizado no cadastro oficial</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 space-y-1">
+                            {c.conflito_identidade && (
+                              <div className="px-2 py-1 rounded bg-red-50 border border-red-200 text-red-700 font-semibold">
+                                🚫 {c.conflito_identidade}
+                              </div>
+                            )}
+                            {divs.map((d: any, idx: number) => (
+                              <div
+                                key={idx}
+                                className={`px-2 py-0.5 rounded border ${
+                                  d.bloqueante
+                                    ? 'bg-red-50 border-red-200 text-red-700'
+                                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                                }`}
+                              >
+                                <strong>{d.campo}:</strong> {d.processo} → {d.ministro}
+                              </div>
+                            ))}
+                            {!c.conflito_identidade && divs.length === 0 && (
+                              <span className="text-gray-400">Sem divergências</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span className={`inline-block px-2 py-0.5 rounded font-bold ${
+                              c.bloqueado_lote
+                                ? 'bg-red-100 text-red-800'
+                                : c.existe_ministro_mesmo_cpf
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-blue-100 text-blue-800'
+                            }`}>
+                              {c.acao_recomendada || c.status_previsto}
                             </span>
-                          ) : c.existe_ministro_mesmo_cpf ? (
-                            <span className="text-amber-700 font-semibold" title={`Matrícula: ${c.ministro_existente_info?.matricula}`}>
-                              ⚠️ Sim (Registro: {c.ministro_existente_info?.matricula})
-                            </span>
-                          ) : (
-                            <span className="text-gray-500">Não localizado</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <span className={`px-2 py-0.5 rounded font-bold ${
-                            c.conflito_identidade
-                              ? 'bg-red-100 text-red-800'
-                              : c.existe_ministro_mesmo_cpf
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-blue-100 text-blue-800'
-                          }`}>
-                            {c.status_previsto}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleRegularizarIndividual(c)}
+                              disabled={Boolean(c.bloqueado_lote) || executandoReg || regularizandoId === c.id}
+                              title={c.bloqueado_lote ? (c.conflito_identidade || 'Bloqueado por divergência de identidade') : 'Executar regularização assistida'}
+                              className="px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition"
+                            >
+                              {regularizandoId === c.id ? 'Processando...' : 'Regularizar'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

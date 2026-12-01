@@ -10,6 +10,10 @@ interface InscritoFrequencia {
   inscricao_id: string;
   nome: string;
   tipo_inscricao: string | null;
+  categoria_ministerial_oficial?: 'PASTOR PRESIDENTE' | 'PASTOR AUXILIAR' | 'PASTOR JUBILADO' | null;
+  vinculo_operacional?: 'direto' | 'equipe_apoio' | 'direto_e_equipe_apoio';
+  condicao_financeira?: string;
+  credenciado?: boolean;
   supervisao: string | null;
   campo: string | null;
   dias_esperados: number;
@@ -59,6 +63,7 @@ export default function FrequenciaAgoPage() {
   const [filtroSupervisao, setFiltroSupervisao] = useState('');
   const [filtroCampo, setFiltroCampo] = useState('');
   const [filtroCategoria, setFiltroCategoria] = useState('');
+  const [filtroCargoOficial, setFiltroCargoOficial] = useState('');
   const [filtroStatus, setFiltroStatus] = useState('');
 
   useEffect(() => {
@@ -89,19 +94,23 @@ export default function FrequenciaAgoPage() {
       if (filtroSupervisao && i.supervisao !== filtroSupervisao) return false;
       if (filtroCampo && i.campo !== filtroCampo) return false;
       if (filtroCategoria && i.tipo_inscricao !== filtroCategoria) return false;
+      if (filtroCargoOficial === 'NAO_MINISTERIAL' && i.categoria_ministerial_oficial !== null && i.categoria_ministerial_oficial !== undefined) return false;
+      if (filtroCargoOficial && filtroCargoOficial !== 'NAO_MINISTERIAL' && i.categoria_ministerial_oficial !== filtroCargoOficial) return false;
       if (filtroStatus && i.status !== filtroStatus) return false;
       return true;
     });
-  }, [data, filtroSupervisao, filtroCampo, filtroCategoria, filtroStatus]);
+  }, [data, filtroSupervisao, filtroCampo, filtroCategoria, filtroCargoOficial, filtroStatus]);
 
   function exportarCSV() {
     if (!inscritos.length) return;
-    const header = ['Nome', 'Supervisão', 'Campo', 'Categoria', 'Dias Esperados', 'Dias Presentes', 'Ausentes', '% Presença', 'Status'];
+    const header = ['Nome', 'Supervisão', 'Campo', 'Tipo Inscrição', 'Categoria Ministerial Oficial', 'Vínculo', 'Dias Esperados', 'Dias Presentes', 'Ausentes', '% Presença', 'Status'];
     const rows = inscritos.map(i => [
       i.nome,
       i.supervisao ?? '-',
       i.campo ?? '-',
       i.tipo_inscricao ?? '-',
+      i.categoria_ministerial_oficial ?? 'Não Ministerial',
+      i.vinculo_operacional === 'equipe_apoio' ? 'Equipe de Apoio' : i.vinculo_operacional === 'direto_e_equipe_apoio' ? 'Direto + Equipe de Apoio' : 'Direto',
       i.dias_esperados,
       i.dias_presentes,
       i.dias_ausentes,
@@ -215,8 +224,19 @@ export default function FrequenciaAgoPage() {
             onChange={e => setFiltroCategoria(e.target.value)}
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#123b63] bg-white"
           >
-            <option value="">Todas as categorias</option>
+            <option value="">Todos os tipos de inscrição</option>
             {categoriasUnicas.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <select
+            value={filtroCargoOficial}
+            onChange={e => setFiltroCargoOficial(e.target.value)}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#123b63] bg-white"
+          >
+            <option value="">Categoria Ministerial (Quórum)</option>
+            <option value="PASTOR PRESIDENTE">Pastor Presidente (incl. Apoio)</option>
+            <option value="PASTOR AUXILIAR">Pastor Auxiliar (incl. Apoio)</option>
+            <option value="PASTOR JUBILADO">Pastor Jubilado (incl. Apoio)</option>
+            <option value="NAO_MINISTERIAL">Não Ministerial</option>
           </select>
           <select
             value={filtroStatus}
@@ -226,9 +246,9 @@ export default function FrequenciaAgoPage() {
             <option value="">Todos os status</option>
             {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
-          {(filtroSupervisao || filtroCampo || filtroCategoria || filtroStatus) && (
+          {(filtroSupervisao || filtroCampo || filtroCategoria || filtroCargoOficial || filtroStatus) && (
             <button
-              onClick={() => { setFiltroSupervisao(''); setFiltroCampo(''); setFiltroCategoria(''); setFiltroStatus(''); }}
+              onClick={() => { setFiltroSupervisao(''); setFiltroCampo(''); setFiltroCategoria(''); setFiltroCargoOficial(''); setFiltroStatus(''); }}
               className="text-xs text-gray-500 underline hover:no-underline"
             >
               Limpar filtros

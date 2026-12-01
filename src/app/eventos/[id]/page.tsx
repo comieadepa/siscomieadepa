@@ -31,6 +31,7 @@ import GerenciadorLocaisCheckin from './GerenciadorLocaisCheckin';
 import { RelatorioPresencasPlenaria, RelatorioConsumoRestaurante } from './RelatoriosLocais';
 import { calcularValorFinanceiroInscricao, formatarValorUI, identificarResponsavelFinanceiro } from '@/lib/eventos/financeiro-lote-utils';
 import { matchCpf, getCpfSearchVariants } from '@/lib/cpf';
+import type { QuorumMinisterialUnificadoResult } from '@/lib/ago-quorum-unificado';
 
 // ─── Tipos ───────────────────────────────────────────────────────────────
 interface Supervisao { id: string; nome: string; }
@@ -275,6 +276,7 @@ export default function GerenciarEventoPage() {
 
   const [evento,     setEvento]     = useState<Evento | null>(null);
   const [inscricoes, setInscricoes] = useState<Inscricao[]>([]);
+  const [quorumMinisterial, setQuorumMinisterial] = useState<QuorumMinisterialUnificadoResult | null>(null);
   const [equipe,     setEquipe]     = useState<Equipe[]>([]);
   const [supervisoes, setSupervisoes] = useState<Supervisao[]>([]);
   const [campos,      setCampos]     = useState<Campo[]>([]);
@@ -550,6 +552,29 @@ export default function GerenciarEventoPage() {
     setLoadingInsc(false);
   }, [id, supabase]);
 
+  const fetchQuorumMinisterial = useCallback(async () => {
+    if (!id) return;
+    try {
+      const equipeSessaoAtual = getEquipeSession();
+      const headers: Record<string, string> = {};
+      if (equipeSessaoAtual && equipeSessaoAtual.eventoId === id) {
+        headers['x-evento-equipe-id'] = equipeSessaoAtual.equipeId;
+      }
+      const res = await authenticatedFetch(`/api/eventos/${id}/quorum-ministerial`, { headers });
+      if (res.ok) {
+        const json = await res.json();
+        setQuorumMinisterial(json as QuorumMinisterialUnificadoResult);
+      }
+    } catch (e) {
+      console.warn('Aviso ao carregar fonte unificada de quórum ministerial:', e);
+    }
+  }, [id]);
+
+  const refreshInscricoesEQuorum = useCallback(() => {
+    void fetchInscricoes();
+    void fetchQuorumMinisterial();
+  }, [fetchInscricoes, fetchQuorumMinisterial]);
+
   const fetchEquipe = useCallback(async () => {
     if (!id) return;
     const { data } = await supabase.from('evento_equipe').select('*').eq('evento_id', id).order('created_at');
@@ -640,6 +665,7 @@ export default function GerenciarEventoPage() {
     Promise.all([
       fetchEvento(),
       (permissaoNesseEvento === 'checkin_refeitorio') ? Promise.resolve() : fetchInscricoes(),
+      (permissaoNesseEvento === 'checkin_refeitorio') ? Promise.resolve() : fetchQuorumMinisterial(),
       (permissaoNesseEvento === 'checkin_refeitorio' || permissaoNesseEvento === 'checkin_hospedagem') ? Promise.resolve() : fetchEquipe(),
       authenticatedFetch('/api/v1/estrutura').then(async (res) => {
         if (!res.ok) return;
@@ -648,7 +674,7 @@ export default function GerenciarEventoPage() {
         setCampos((estrutura?.campos as Campo[]) || []);
       }),
     ]);
-  }, [authLoading, perfil.loading, perfil.isGlobal, perfil.isDeptAdmin, perfil.podeEditarEvento, id, permissaoNesseEvento, equipeSessao, fetchEvento, fetchInscricoes, fetchEquipe, supabase, router, searchParams]);
+  }, [authLoading, perfil.loading, perfil.isGlobal, perfil.isDeptAdmin, perfil.podeEditarEvento, id, permissaoNesseEvento, equipeSessao, fetchEvento, fetchInscricoes, fetchQuorumMinisterial, fetchEquipe, supabase, router, searchParams]);
 
   // ── Toggle inscrições abertas/pausadas ───────────────────────
   async function toggleInscricoes() {
@@ -972,13 +998,14 @@ export default function GerenciarEventoPage() {
       <div className="mx-auto w-full max-w-[1400px]">
       {activeTab === 'inscritos' && (
         <TabInscritos
+          quorumMinisterial={quorumMinisterial}
           inscricoes={inscricoes}
           loading={loadingInsc}
           supervisoes={supervisoes}
           campos={campos}
           nomeSup={nomeSup}
           nomeCampo={nomeCampo}
-          onRefresh={fetchInscricoes}
+          onRefresh={refreshInscricoesEQuorum}
           supabase={supabase}
           evento={evento}
           podeEditar={podeEditarInscritos}
@@ -1047,6 +1074,7 @@ export default function GerenciarEventoPage() {
           nomeSup={nomeSup}
           nomeCampo={nomeCampo}
           podeVerFinanceiro={perfil.podeVerFinanceiro}
+          quorumMinisterial={quorumMinisterial}
           evento={evento}
           eventoId={id}
         />
@@ -1161,7 +1189,7 @@ export default function GerenciarEventoPage() {
 // ═══════════════════════════════════════════════════════════════
 // ABA INSCRITOS
 // ═══════════════════════════════════════════════════════════════
-function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeCampo, onRefresh, supabase, evento, podeEditar, podeRemover, podeMover, podeComunicacao, podeCertificados, perfil }: {
+function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, campos, nomeSup, nomeCampo, onRefresh, supabase, evento, podeEditar, podeRemover, podeMover, podeComunicacao, podeCertificados, perfil }: {
   inscricoes: Inscricao[]; loading: boolean;
   supervisoes: Supervisao[]; campos: Campo[];
   nomeSup: (id: string | null) => string;
@@ -1170,6 +1198,7 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
   supabase: ReturnType<typeof createClient>;
   evento: Evento;
   podeEditar: boolean;
+  quorumMinisterial?: QuorumMinisterialUnificadoResult | null;
   podeRemover: boolean;
   podeMover: boolean;
   podeComunicacao: boolean;
@@ -1185,6 +1214,8 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
   const [filtroAlim,  setFiltroAlim]  = useState('');
   const [filtroSexo,  setFiltroSexo]  = useState('');
   const [filtroTipo,  setFiltroTipo]  = useState('');
+  const [filtroCargoOficial, setFiltroCargoOficial] = useState('');
+  const [somenteEfetivadosUnicos, setSomenteEfetivadosUnicos] = useState(false);
   const [ordenacao,   setOrdenacao]   = useState<'nome' | 'campo' | 'pagamento' | null>(null);
   const [pagina,      setPagina]      = useState(1);
   const [salvando,    setSalvando]    = useState<string | null>(null);
@@ -1226,6 +1257,21 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
       if (filtroAlim  && String(i.alimentacao) !== filtroAlim)    return false;
       if (filtroSexo  && i.sexo !== filtroSexo)           return false;
       if (filtroTipo  && (i.tipo_inscricao ?? '') !== filtroTipo)  return false;
+      const enr = quorumMinisterial?.por_inscricao?.[i.id];
+      if (filtroCargoOficial) {
+        if (filtroCargoOficial === 'NAO_MINISTERIAL') {
+          if (enr?.categoria_ministerial_oficial) return false;
+        } else {
+          if (enr?.categoria_ministerial_oficial !== filtroCargoOficial) return false;
+        }
+      }
+      if (somenteEfetivadosUnicos) {
+        if (enr) {
+          if (!enr.efetivada || enr.duplicidade_logica) return false;
+        } else if (i.status_pagamento !== 'pago' && i.status_pagamento !== 'isento') {
+          return false;
+        }
+      }
       return true;
     });
 
@@ -1246,12 +1292,33 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
     }
 
     return list;
-  }, [inscricoes, busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, ordenacao, supervisoes, campos]);
+  }, [inscricoes, quorumMinisterial, busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, filtroCargoOficial, somenteEfetivadosUnicos, ordenacao, supervisoes, campos]);
+
+  const resumoUnificadoLista = useMemo(() => {
+    if (!quorumMinisterial) return null;
+    let efetivadosUnicos = 0;
+    let apoioExclusivo = 0;
+    let duplicidades = 0;
+    let pendentesOuCancel = 0;
+    for (const i of filtrados) {
+      const enr = quorumMinisterial.por_inscricao?.[i.id];
+      if (!enr) continue;
+      if (!enr.efetivada) {
+        pendentesOuCancel++;
+      } else if (enr.duplicidade_logica) {
+        duplicidades++;
+      } else {
+        efetivadosUnicos++;
+        if (enr.vinculo_operacional === 'equipe_apoio') apoioExclusivo++;
+      }
+    }
+    return { efetivadosUnicos, apoioExclusivo, duplicidades, pendentesOuCancel };
+  }, [filtrados, quorumMinisterial]);
 
   const totalPags = Math.max(1, Math.ceil(filtrados.length / POR_PAG));
   const paginados = filtrados.slice((pagina - 1) * POR_PAG, pagina * POR_PAG);
 
-  useEffect(() => { setPagina(1); }, [busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, ordenacao]);
+  useEffect(() => { setPagina(1); }, [busca, filtroSup, filtroCampo, filtroPag, filtroCI, filtroHosp, filtroAlim, filtroSexo, filtroTipo, filtroCargoOficial, somenteEfetivadosUnicos, ordenacao]);
 
   useEffect(() => () => {
     timeoutsRef.current.forEach(t => clearTimeout(t));
@@ -1806,10 +1873,15 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
     setFiltroAlim('');
     setFiltroSexo('');
     setFiltroTipo('');
+    setFiltroCargoOficial('');
+    setSomenteEfetivadosUnicos(false);
   }
 
   function imprimirLista() {
-    const tipoFiltroLabel = filtroTipo ? ` — Tipo: ${filtroTipo}` : '';
+    const cargoLabel = filtroCargoOficial
+      ? ` — Quórum Oficial: ${filtroCargoOficial === 'NAO_MINISTERIAL' ? 'Não Ministerial' : filtroCargoOficial}`
+      : '';
+    const tipoFiltroLabel = (filtroTipo ? ` — Tipo: ${filtroTipo}` : '') + cargoLabel;
     const titulo = `${evento.nome} — Listagem de Inscritos${tipoFiltroLabel}`;
     const logoDir = getDeptLogo(evento.departamento);
     const dataHoje = new Date().toLocaleDateString('pt-BR');
@@ -2132,6 +2204,28 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
                 {tiposDisponiveis.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
             )}
+            {quorumMinisterial && (
+              <>
+                <select value={filtroCargoOficial} onChange={e => setFiltroCargoOficial(e.target.value)}
+                  className="flex-1 sm:flex-initial border border-indigo-300 rounded-lg px-3 py-2 text-sm bg-indigo-50/40 text-indigo-950 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  title="Filtra pela categoria ministerial oficial (members), incluindo ministros da Equipe de Apoio">
+                  <option value="">Categoria Ministerial (Quórum)</option>
+                  <option value="PASTOR PRESIDENTE">Pastor Presidente (incl. Apoio)</option>
+                  <option value="PASTOR AUXILIAR">Pastor Auxiliar (incl. Apoio)</option>
+                  <option value="PASTOR JUBILADO">Pastor Jubilado (incl. Apoio)</option>
+                  <option value="NAO_MINISTERIAL">Não Ministerial</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 bg-gray-50 border border-gray-300 rounded-lg px-2.5 py-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={somenteEfetivadosUnicos}
+                    onChange={e => setSomenteEfetivadosUnicos(e.target.checked)}
+                    className="rounded text-[#123b63] focus:ring-[#123b63]"
+                  />
+                  <span>Apenas efetivados únicos (Quórum)</span>
+                </label>
+              </>
+            )}
             
             <div className="flex gap-3 ml-auto w-full sm:w-auto">
               <button type="button" onClick={limparFiltros}
@@ -2145,7 +2239,23 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
             </div>
           </div>
         </div>
-        <p className="text-xs text-gray-500 mt-2">{filtrados.length} resultado(s)</p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 mt-2">
+          <span className="font-semibold text-gray-700">{filtrados.length} registro(s) listado(s)</span>
+          {resumoUnificadoLista && (
+            <>
+              <span className="text-indigo-700 font-semibold">
+                · {resumoUnificadoLista.efetivadosUnicos} único(s) efetivado(s)
+                {resumoUnificadoLista.apoioExclusivo > 0 ? ` (${resumoUnificadoLista.apoioExclusivo} via Equipe de Apoio)` : ''}
+              </span>
+              {resumoUnificadoLista.duplicidades > 0 && (
+                <span className="text-amber-700">· {resumoUnificadoLista.duplicidades} duplicidade(s) lógica(s)</span>
+              )}
+              {resumoUnificadoLista.pendentesOuCancel > 0 && (
+                <span className="text-gray-400">· {resumoUnificadoLista.pendentesOuCancel} pendente(s)/cancelado(s) fora do quórum</span>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {filtrados.length === 0 ? (
@@ -2200,7 +2310,53 @@ function TabInscritos({ inscricoes, loading, supervisoes, campos, nomeSup, nomeC
                     : (ins.certificado_enviado ? '🎓 ✓' : '🎓');
                   return (
                     <tr key={ins.id} className="border-b border-gray-50 hover:bg-gray-50 transition">
-                      <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">{ins.nome_inscrito}</td>
+                      <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">
+                        {(() => {
+                          const enr = quorumMinisterial?.por_inscricao?.[ins.id];
+                          const tipoNorm = (ins.tipo_inscricao || '').trim().toUpperCase();
+                          const cargoOficial = enr?.categoria_ministerial_oficial ?? null;
+                          const mostrarCargoOficial = !!(cargoOficial && tipoNorm !== cargoOficial);
+                          return (
+                            <div className="flex flex-col gap-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <span>{ins.nome_inscrito}</span>
+                                {enr?.divergencia_cadastral && (
+                                  <span
+                                    title={enr.divergencia_cadastral}
+                                    className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 cursor-help"
+                                  >
+                                    ⚠️
+                                  </span>
+                                )}
+                              </div>
+                              {(mostrarCargoOficial || enr?.duplicidade_logica) && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {mostrarCargoOficial && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                      Quórum: {cargoOficial}
+                                    </span>
+                                  )}
+                                  {enr?.vinculo_operacional === 'equipe_apoio' && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                      Equipe de Apoio
+                                    </span>
+                                  )}
+                                  {enr?.vinculo_operacional === 'direto_e_equipe_apoio' && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">
+                                      Direto + Apoio
+                                    </span>
+                                  )}
+                                  {enr?.duplicidade_logica && (
+                                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 border border-gray-300">
+                                      Duplicidade lógica (Quórum)
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{nomeSup(ins.supervisao_id)}</td>
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{nomeCampo(ins.campo_id)}</td>
                       <td className="px-4 py-3 text-gray-800 font-medium whitespace-nowrap">
@@ -3761,10 +3917,11 @@ function TabEtiquetas({ inscricoes, loading, nomeSup, nomeCampo, supabase, onRef
 // ABA RELATÓRIOS
 // ═══════════════════════════════════════════════════════════════
 
-type RelTipo = 'resumo' | 'plenarias' | 'restaurantes' | 'supervisao' | 'campo' | 'tipo_inscricao' | 'hospedagem' | 'alimentacao' | 'presenca' | 'financeiro';
+type RelTipo = 'resumo' | 'quorum_ministerial' | 'plenarias' | 'restaurantes' | 'supervisao' | 'campo' | 'tipo_inscricao' | 'hospedagem' | 'alimentacao' | 'presenca' | 'financeiro';
 
 const REL_TABS: { id: RelTipo; label: string; icon: string; financeiro?: boolean }[] = [
   { id: 'resumo',          label: 'Resumo Geral',              icon: '📊' },
+  { id: 'quorum_ministerial', label: 'Quórum Ministerial',     icon: '🏛️' },
   { id: 'plenarias',       label: 'Presenças por Plenária',   icon: '🏛️' },
   { id: 'restaurantes',    label: 'Consumo por Restaurante',  icon: '🍽️' },
   { id: 'supervisao',      label: 'Por Supervisão',            icon: '🏢' },
@@ -3786,8 +3943,9 @@ function baixarCSV(nomeArq: string, colunas: string[], linhas: (string | number 
   URL.revokeObjectURL(url);
 }
 
-function TabRelatorios({ inscricoes, loading, supervisoes, campos, nomeSup, nomeCampo, podeVerFinanceiro, evento, eventoId }: {
+function TabRelatorios({ inscricoes, quorumMinisterial, loading, supervisoes, campos, nomeSup, nomeCampo, podeVerFinanceiro, evento, eventoId }: {
   inscricoes: Inscricao[]; loading: boolean;
+  quorumMinisterial?: QuorumMinisterialUnificadoResult | null;
   supervisoes: Supervisao[]; campos: Campo[];
   nomeSup: (id: string | null) => string;
   nomeCampo: (id: string | null) => string;
@@ -3912,6 +4070,31 @@ function TabRelatorios({ inscricoes, loading, supervisoes, campos, nomeSup, nome
       baixarCSV(`relatorio_campo_${safe(ev)}.csv`,
         ['Campo', 'Supervisão', 'Total', 'Pagos', 'Pendentes', 'Check-ins', 'Hospedagem', 'Alimentação'],
         porCampo.map(r => [r.nome, r.sup, r.total, r.pagos, r.pendentes, r.checkins, r.hosp, r.alim]));
+    } else if (relTipo === 'quorum_ministerial' && quorumMinisterial) {
+      const plenDatas = quorumMinisterial.plenarias_datas ?? [];
+      const cols = [
+        'Categoria Ministerial Oficial',
+        'Inscritos Diretos',
+        'Equipe de Apoio (Excl.)',
+        'Isentos / Desc. 100%',
+        'Duplicidades Deduplicadas',
+        'Ministros Únicos Efetivados',
+        'Credenciados',
+        'Presentes (>=1 Plenária)',
+        ...plenDatas.map(d => `Plenária ${d}`),
+      ];
+      baixarCSV(`relatorio_quorum_ministerial_${safe(ev)}.csv`, cols,
+        quorumMinisterial.tabela_ministerial.map(r => [
+          r.categoria,
+          r.inscritos_diretos,
+          r.redistribuidos_apoio,
+          r.isentos_e_desconto_integral,
+          r.duplicidades_deduplicadas,
+          r.total_consolidado,
+          r.confirmados,
+          r.presentes_plenaria,
+          ...plenDatas.map(d => r.presentes_por_plenaria?.[d] ?? 0),
+        ]));
     } else if (relTipo === 'tipo_inscricao') {
       const cols = ['Tipo de Inscrição', 'Total', 'Pagos', 'Pendentes', 'Isentos', 'Check-ins', ...(podeVerFinanceiro ? ['Arrecadado'] : [])];
       baixarCSV(`relatorio_tipo_inscricao_${safe(ev)}.csv`, cols,
@@ -4653,6 +4836,176 @@ function TabRelatorios({ inscricoes, loading, supervisoes, campos, nomeSup, nome
             </table>
           </div>
         )
+      )}
+
+      {/* QUÓRUM MINISTERIAL OFICIAL (FONTE UNIFICADA — 3 CATEGORIAS OFICIAIS) */}
+      {relTipo === 'quorum_ministerial' && (
+        !quorumMinisterial ? (
+          <EmptyState icon="🏛️" title="Carregando Quórum Ministerial" desc="Aguardando consolidação da fonte unificada oficial." />
+        ) : (() => {
+          const qm = quorumMinisterial;
+          const plenDatas = qm.plenarias_datas ?? [];
+          const itensMin = qm.tabela_ministerial;
+          const itensNaoMin = qm.tabela.filter(it => !it.eh_ministerial);
+          const sub = qm.destaques.subtotal_ministerial;
+          return (
+            <div className="space-y-4">
+              {/* Cards das 3 Categorias Oficiais + Total Ministerial */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  { label: 'Pastor Presidente', d: qm.destaques.pastores_presidentes, cls: 'bg-indigo-50 border-indigo-200 text-indigo-900' },
+                  { label: 'Pastor Auxiliar', d: qm.destaques.pastores_auxiliares, cls: 'bg-blue-50 border-blue-200 text-blue-900' },
+                  { label: 'Pastor Jubilado', d: qm.destaques.pastores_jubilados, cls: 'bg-emerald-50 border-emerald-200 text-emerald-900' },
+                  { label: 'Total Ministerial (3 Cat.)', d: sub, cls: 'bg-[#0D2B4E] border-[#0D2B4E] text-white' },
+                ].map(({ label, d, cls }) => (
+                  <div key={label} className={`rounded-xl border shadow-sm p-4 ${cls}`}>
+                    <p className="text-[11px] font-bold uppercase tracking-wide opacity-80">{label}</p>
+                    <p className="text-3xl font-black mt-1">{d.total}</p>
+                    <p className="text-[11px] opacity-80 mt-1">
+                      {d.diretos} diretos + {d.redistribuidos_apoio} apoio · {d.confirmados} cred. · {d.presentes} plen.
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Tabela Oficial das 3 Categorias Ministeriais */}
+              <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-x-auto">
+                <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#0D2B4E]">Quórum Ministerial Oficial (Fonte Unificada)</h3>
+                    <p className="text-xs text-gray-500">
+                      Base efetivada (pagas, isentas e desconto integral) deduplicada logicamente · Pendentes desconsiderados: {qm.total_pendentes_desconsiderados} · Duplicidades deduplicadas: {qm.total_duplicidades_deduplicadas}
+                    </p>
+                  </div>
+                </div>
+                <table className="w-full min-w-[900px]">
+                  <thead>
+                    <tr>
+                      <th className={thCls}>Categoria Ministerial Oficial</th>
+                      <th className={`${thCls} text-right`}>Diretos</th>
+                      <th className={`${thCls} text-right`}>Eq. Apoio (Excl.)</th>
+                      <th className={`${thCls} text-right`}>Isentos / Desc. 100%</th>
+                      <th className={`${thCls} text-right`}>Dup. Dedup.</th>
+                      <th className={`${thCls} text-right`}>Únicos Efetivados</th>
+                      <th className={`${thCls} text-right`}>Credenciados</th>
+                      <th className={`${thCls} text-right`}>Pres. (≥1 Plen.)</th>
+                      {plenDatas.map(d => (
+                        <th key={d} className={`${thCls} text-right`}>Plen. {d.slice(8, 10)}/{d.slice(5, 7)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {itensMin.map(r => (
+                      <tr key={r.categoria} className="hover:bg-gray-50 transition">
+                        <td className={`${tdCls} font-bold text-[#0D2B4E]`}>{r.categoria}</td>
+                        <td className={tdNumCls}>{r.inscritos_diretos}</td>
+                        <td className={`${tdNumCls} text-amber-700 font-semibold`}>{r.redistribuidos_apoio > 0 ? `+${r.redistribuidos_apoio}` : '0'}</td>
+                        <td className={`${tdNumCls} text-blue-700`}>{r.isentos_e_desconto_integral}</td>
+                        <td className={`${tdNumCls} text-gray-500`}>{r.duplicidades_deduplicadas}</td>
+                        <td className={`${tdNumCls} font-black text-[#0D2B4E]`}>{r.total_consolidado}</td>
+                        <td className={`${tdNumCls} text-purple-700 font-semibold`}>{r.confirmados}</td>
+                        <td className={`${tdNumCls} text-emerald-700 font-semibold`}>{r.presentes_plenaria}</td>
+                        {plenDatas.map(d => (
+                          <td key={d} className={tdNumCls}>{r.presentes_por_plenaria?.[d] ?? 0}</td>
+                        ))}
+                      </tr>
+                    ))}
+                    <tr className="bg-indigo-50/70 font-bold border-t-2 border-indigo-200">
+                      <td className={`${tdCls} font-black text-[#0D2B4E]`}>TOTAL MINISTERIAL (3 CATEGORIAS)</td>
+                      <td className={tdNumCls}>{sub.diretos}</td>
+                      <td className={`${tdNumCls} text-amber-700`}>{sub.redistribuidos_apoio}</td>
+                      <td className={`${tdNumCls} text-blue-700`}>{sub.isentos_e_desconto_integral}</td>
+                      <td className={`${tdNumCls} text-gray-600`}>{sub.duplicidades_deduplicadas}</td>
+                      <td className={`${tdNumCls} font-black text-[#0D2B4E]`}>{sub.total}</td>
+                      <td className={`${tdNumCls} text-purple-700`}>{sub.confirmados}</td>
+                      <td className={`${tdNumCls} text-emerald-700`}>{sub.presentes}</td>
+                      {plenDatas.map(d => (
+                        <td key={d} className={tdNumCls}>{sub.presentes_por_plenaria?.[d] ?? 0}</td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Demais Categorias Não Ministeriais (fora do Quórum Ministerial) */}
+              {itensNaoMin.length > 0 && (
+                <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto">
+                  <div className="px-4 py-2.5 border-b border-gray-100">
+                    <h4 className="text-xs font-bold uppercase tracking-wide text-gray-500">
+                      Demais Categorias do Evento (Não Compõem o Quórum Ministerial)
+                    </h4>
+                  </div>
+                  <table className="w-full">
+                    <thead>
+                      <tr>
+                        <th className={thCls}>Categoria</th>
+                        <th className={`${thCls} text-right`}>Diretos</th>
+                        <th className={`${thCls} text-right`}>Apoio</th>
+                        <th className={`${thCls} text-right`}>Únicos Efetivados</th>
+                        <th className={`${thCls} text-right`}>Credenciados</th>
+                        <th className={`${thCls} text-right`}>Pres. Plenária</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {itensNaoMin.map(r => (
+                        <tr key={r.categoria} className="hover:bg-gray-50">
+                          <td className={`${tdCls} font-medium text-gray-700`}>{r.categoria}</td>
+                          <td className={tdNumCls}>{r.inscritos_diretos}</td>
+                          <td className={tdNumCls}>{r.redistribuidos_apoio}</td>
+                          <td className={`${tdNumCls} font-semibold`}>{r.total_consolidado}</td>
+                          <td className={tdNumCls}>{r.confirmados}</td>
+                          <td className={tdNumCls}>{r.presentes_plenaria}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Divergências Cadastrais Sinalizadas (sem alterar members) */}
+              {qm.divergencias_cadastrais.length > 0 && (
+                <details className="bg-amber-50/70 border border-amber-200 rounded-xl p-4">
+                  <summary className="cursor-pointer text-xs font-bold text-amber-900 select-none">
+                    ⚠️ Divergências Cadastrais e Duplicidades Sinalizadas para Conferência ({qm.divergencias_cadastrais.length})
+                  </summary>
+                  <p className="text-[11px] text-amber-800 mt-1 mb-3">
+                    Sinalização exclusivamente analítica para auditoria da Secretaria. Nenhum registro de cadastro oficial (members), inscrição ou pagamento foi alterado.
+                  </p>
+                  <div className="overflow-x-auto bg-white rounded-lg border border-amber-200">
+                    <table className="w-full text-xs">
+                      <thead className="bg-amber-100/60 text-amber-950">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Tipo</th>
+                          <th className="px-3 py-2 text-left">Nome</th>
+                          <th className="px-3 py-2 text-left">CPF</th>
+                          <th className="px-3 py-2 text-left">Inscrição</th>
+                          <th className="px-3 py-2 text-left">Quórum Atribuído</th>
+                          <th className="px-3 py-2 text-left">Detalhe</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-amber-100">
+                        {qm.divergencias_cadastrais.map((div, idx) => (
+                          <tr key={`${div.inscricao_id}-${div.tipo}-${idx}`}>
+                            <td className="px-3 py-1.5 font-mono text-[10px] text-amber-900 whitespace-nowrap">{div.tipo}</td>
+                            <td className="px-3 py-1.5 font-medium text-gray-800 whitespace-nowrap">{div.nome_inscrito}</td>
+                            <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">{div.cpf_final ?? '—'}</td>
+                            <td className="px-3 py-1.5 text-gray-600 whitespace-nowrap">{div.tipo_inscricao ?? '—'}</td>
+                            <td className="px-3 py-1.5 font-semibold text-indigo-800 whitespace-nowrap">{div.categoria_atribuida ?? '—'}</td>
+                            <td className="px-3 py-1.5 text-gray-600">{div.detalhe}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              )}
+
+              <p className="text-[11px] text-gray-500 px-1">
+                * Nota metodológica: Quórum composto exclusivamente pelas 3 categorias ministeriais oficiais (PASTOR PRESIDENTE, PASTOR AUXILIAR — incluindo Evangelistas enquadrados — e PASTOR JUBILADO). Os números refletem contagem fática de ministros únicos efetivados, credenciados e presentes por plenária, sem presumir elegibilidade estatutária para votação.
+              </p>
+            </div>
+          );
+        })()
       )}
 
       {/* HOSPEDAGEM */}

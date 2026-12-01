@@ -16,11 +16,25 @@ import {
   Mail,
   RotateCcw,
   FileText,
+  ShieldCheck,
+  AlertCircle,
 } from 'lucide-react';
 import { authenticatedFetch } from '@/lib/api-client';
 import ModalRecuperarPixAemadepa from '@/components/ModalRecuperarPixAemadepa';
 import ModalEnviarReciboAemadepa from '@/components/ModalEnviarReciboAemadepa';
 import { gerarRelatorioPedidosCarteirinhaPDF } from '@/lib/aemadepa/relatorio-pedidos-pdf';
+
+function formatarDataPagamento(dataStr: string | null | undefined): string {
+  if (!dataStr) return '—';
+  // Se vier data pura (YYYY-MM-DD) ou meia-noite UTC (YYYY-MM-DDT00:00:00...), exibe a data exata sem deslocamento de fuso
+  const matchDataPura = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.0+)?(?:Z|\+00:00))?$/.exec(dataStr.trim());
+  if (matchDataPura) {
+    return `${matchDataPura[3]}/${matchDataPura[2]}/${matchDataPura[1]}`;
+  }
+  const d = new Date(dataStr);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('pt-BR', { timeZone: 'America/Belem' });
+}
 
 export interface PedidoCarteirinhaItem {
   id: string;
@@ -28,6 +42,7 @@ export interface PedidoCarteirinhaItem {
   ministroId: string;
   valor: number;
   via: number;
+  formaPagamento?: string;
   status: string;
   asaasPaymentId: string | null;
   solicitadoEm: string;
@@ -82,10 +97,11 @@ export interface PainelPedidosAemadepaProps {
     associada: PedidoCarteirinhaItem['associada'],
     pedido?: { id: string; status: string }
   ) => void;
+  onPagamentoConciliado?: () => void;
 }
 
 const PainelPedidosAemadepa = forwardRef<PainelPedidosAemadepaHandle, PainelPedidosAemadepaProps>(
-  function PainelPedidosAemadepa({ onImprimirCarteirinha }, ref) {
+  function PainelPedidosAemadepa({ onImprimirCarteirinha, onPagamentoConciliado }, ref) {
   const [pedidos, setPedidos] = useState<PedidoCarteirinhaItem[]>([]);
   const [resumo, setResumo] = useState<ResumoFinanceiro>({
     totalPedidos: 0,
@@ -108,6 +124,11 @@ const PainelPedidosAemadepa = forwardRef<PainelPedidosAemadepaHandle, PainelPedi
   const [modalRecuperarPix, setModalRecuperarPix] = useState<PedidoCarteirinhaItem | null>(null);
   const [modalEnviarRecibo, setModalEnviarRecibo] = useState<PedidoCarteirinhaItem | null>(null);
   const [baixandoReciboId, setBaixandoReciboId] = useState<string | null>(null);
+  const [verificandoId, setVerificandoId] = useState<string | null>(null);
+  const [feedbackVerificacao, setFeedbackVerificacao] = useState<{
+    tipo: 'sucesso' | 'info' | 'erro';
+    mensagem: string;
+  } | null>(null);
   const [ordemAlfabetica, setOrdemAlfabetica] = useState(false);
 
   const carregarPedidos = useCallback(async () => {
@@ -166,6 +187,50 @@ const PainelPedidosAemadepa = forwardRef<PainelPedidosAemadepaHandle, PainelPedi
       console.error('Erro ao atualizar status do pedido:', err);
     } finally {
       setAtualizandoId(null);
+    }
+  };
+
+  const verificarPagamento = async (pedido: PedidoCarteirinhaItem) => {
+    if (verificandoId) return;
+    setVerificandoId(pedido.id);
+    setFeedbackVerificacao(null);
+    try {
+      const res = await authenticatedFetch(
+        `/api/v1/secretaria/aemadepa/pedidos/${pedido.id}/verificar-pagamento`,
+        { method: 'POST' }
+      );
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        setFeedbackVerificacao({
+          tipo: 'erro',
+          mensagem: `${pedido.associada.nomeEsposa}: ${data?.error || data?.mensagem || 'Erro ao consultar ASAAS.'}`,
+        });
+        return;
+      }
+
+      if (data?.conciliado || data?.jaPago) {
+        const dataFmt = data?.pagoEm ? ` (pago em ${formatarDataPagamento(data.pagoEm)})` : '';
+        setFeedbackVerificacao({
+          tipo: 'sucesso',
+          mensagem: `${pedido.associada.nomeEsposa}: ${data.mensagem}${dataFmt}`,
+        });
+        await carregarPedidos();
+        onPagamentoConciliado?.();
+      } else {
+        setFeedbackVerificacao({
+          tipo: 'info',
+          mensagem: `${pedido.associada.nomeEsposa}: ${data?.mensagem || 'Pagamento ainda pendente no ASAAS.'}`,
+        });
+      }
+    } catch (err: any) {
+      console.error('Erro ao verificar pagamento no ASAAS:', err);
+      setFeedbackVerificacao({
+        tipo: 'erro',
+        mensagem: `${pedido.associada.nomeEsposa}: ${err?.message || 'Falha de comunicação ao verificar pagamento.'}`,
+      });
+    } finally {
+      setVerificandoId(null);
     }
   };
 
@@ -276,6 +341,40 @@ const PainelPedidosAemadepa = forwardRef<PainelPedidosAemadepaHandle, PainelPedi
           </div>
         </div>
       </div>
+
+      {/* Feedback da Verificação de Pagamento ASAAS */}
+      {feedbackVerificacao && (
+        <div
+          className={`rounded-xl px-4 py-3 text-xs font-semibold border flex items-center justify-between gap-3 animate-in fade-in duration-200 ${
+            feedbackVerificacao.tipo === 'sucesso'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : feedbackVerificacao.tipo === 'info'
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {feedbackVerificacao.tipo === 'sucesso' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle
+                className={`w-4 h-4 shrink-0 ${
+                  feedbackVerificacao.tipo === 'info' ? 'text-amber-600' : 'text-red-600'
+                }`}
+              />
+            )}
+            <span>{feedbackVerificacao.mensagem}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedbackVerificacao(null)}
+            className="text-current opacity-60 hover:opacity-100 cursor-pointer shrink-0"
+            title="Fechar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Barra de Filtros e Pesquisa */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 space-y-3">
@@ -477,11 +576,32 @@ const PainelPedidosAemadepa = forwardRef<PainelPedidosAemadepaHandle, PainelPedi
                       </td>
 
                       <td className="py-3 px-4 text-gray-600">
-                        {p.pagoEm ? new Date(p.pagoEm).toLocaleDateString('pt-BR') : '—'}
+                        {formatarDataPagamento(p.pagoEm)}
                       </td>
 
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          {/* Botão Verificar pagamento direto no ASAAS para solicitações pendentes */}
+                          {['aguardando_pagamento', 'processando_cobranca'].includes(p.status) &&
+                            (p.formaPagamento || 'pix_asaas') === 'pix_asaas' && (
+                              <button
+                                type="button"
+                                onClick={() => void verificarPagamento(p)}
+                                disabled={verificandoId !== null}
+                                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Consultar diretamente o ASAAS e conciliar automaticamente se pago"
+                              >
+                                {verificandoId === p.id ? (
+                                  <RefreshCw className="w-3.5 h-3.5 text-emerald-600 animate-spin" />
+                                ) : (
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                )}
+                                <span>
+                                  {verificandoId === p.id ? 'Verificando...' : 'Verificar pagamento'}
+                                </span>
+                              </button>
+                            )}
+
                           {/* Botão Recuperar PIX para solicitações com status Aguardando PIX */}
                           {['aguardando_pagamento', 'processando_cobranca'].includes(p.status) && (
                             <button
@@ -659,6 +779,10 @@ const PainelPedidosAemadepa = forwardRef<PainelPedidosAemadepaHandle, PainelPedi
           pedidoId={modalRecuperarPix.id}
           nomeAssociada={modalRecuperarPix.associada.nomeEsposa}
           onFechar={() => setModalRecuperarPix(null)}
+          onConciliado={() => {
+            void carregarPedidos();
+            onPagamentoConciliado?.();
+          }}
         />
       )}
 

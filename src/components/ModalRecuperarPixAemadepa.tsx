@@ -53,6 +53,7 @@ interface ModalRecuperarPixAemadepaProps {
   pedidoId: string;
   nomeAssociada: string;
   onFechar: () => void;
+  onConciliado?: () => void;
 }
 
 function normalizarTelefoneWhatsApp(fone: string | null | undefined): string | null {
@@ -95,13 +96,46 @@ export default function ModalRecuperarPixAemadepa({
   pedidoId,
   nomeAssociada,
   onFechar,
+  onConciliado,
 }: ModalRecuperarPixAemadepaProps) {
   const [loading, setLoading] = useState(false);
+  const [conciliando, setConciliando] = useState(false);
   const [dados, setDados] = useState<DadosPixRecuperado | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [sucessoConciliacao, setSucessoConciliacao] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
   const [msgCopiada, setMsgCopiada] = useState(false);
   const [carregouUmaVez, setCarregouUmaVez] = useState(false);
+
+  const conciliarPagamentoAsaas = async () => {
+    if (conciliando) return;
+    setConciliando(true);
+    setErro(null);
+    setSucessoConciliacao(null);
+    try {
+      const res = await authenticatedFetch(
+        `/api/v1/secretaria/aemadepa/pedidos/${pedidoId}/verificar-pagamento`,
+        { method: 'POST' }
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || data?.mensagem || 'Erro ao verificar pagamento no ASAAS.');
+      }
+      if (data?.conciliado || data?.jaPago) {
+        setSucessoConciliacao(data.mensagem || 'Pagamento confirmado e conciliado!');
+        onConciliado?.();
+        setTimeout(() => {
+          onFechar();
+        }, 1200);
+      } else {
+        setErro(data?.mensagem || 'Pagamento ainda não confirmado no ASAAS.');
+      }
+    } catch (err: any) {
+      setErro(err.message || 'Erro inesperado ao verificar pagamento.');
+    } finally {
+      setConciliando(false);
+    }
+  };
 
   const recuperarPix = useCallback(async () => {
     if (loading) return;
@@ -279,14 +313,41 @@ export default function ModalRecuperarPixAemadepa({
                 )}
               </div>
 
-              {/* Bloqueio: PIX inválido ou sem ação disponível */}
-              {dados.bloqueado && (
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3 text-amber-800">
-                  <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" />
+              {/* Sucesso na conciliação */}
+              {sucessoConciliacao && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-start gap-3 text-emerald-800">
+                  <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-600" />
                   <div>
-                    <p className="font-bold text-sm">PIX indisponível para envio</p>
-                    <p className="text-xs mt-1">{dados.motivoBloqueio}</p>
+                    <p className="font-bold text-sm">Pagamento conciliado com sucesso</p>
+                    <p className="text-xs mt-1">{sucessoConciliacao}</p>
                   </div>
+                </div>
+              )}
+
+              {/* Bloqueio: PIX inválido ou sem ação disponível */}
+              {dados.bloqueado && !sucessoConciliacao && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3 text-amber-800">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" />
+                    <div>
+                      <p className="font-bold text-sm">PIX indisponível para envio</p>
+                      <p className="text-xs mt-1">{dados.motivoBloqueio}</p>
+                    </div>
+                  </div>
+                  {['aguardando_pagamento', 'processando_cobranca'].includes(dados.statusLocal) &&
+                    ['RECEIVED', 'CONFIRMED'].includes(String(dados.statusAsaas || '').toUpperCase()) && (
+                      <div className="pt-2 border-t border-amber-200/80 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void conciliarPagamentoAsaas()}
+                          disabled={conciliando}
+                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${conciliando ? 'animate-spin' : ''}`} />
+                          <span>{conciliando ? 'Conciliando...' : 'Verificar e Conciliar Pagamento'}</span>
+                        </button>
+                      </div>
+                    )}
                 </div>
               )}
 
