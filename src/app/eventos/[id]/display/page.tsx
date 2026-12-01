@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
-import { Users, BarChart3, RefreshCw } from 'lucide-react';
+import { Users, BarChart3, Radio, Pause, Play, Sparkles } from 'lucide-react';
 
 interface Evento {
   id: string;
@@ -38,6 +38,9 @@ interface PublicoMetricas {
 
 interface DisplayPayload {
   evento?: Evento;
+  data_selecionada?: string;
+  hoje_belem?: string;
+  datas_disponiveis?: string[];
   quorum_ministerial?: {
     destaques?: QuorumDestaques;
   };
@@ -46,6 +49,11 @@ interface DisplayPayload {
     aemadepa: PublicoMetricas;
     juventude: PublicoMetricas;
   };
+  ultimas_movimentacoes?: Array<{
+    id: string;
+    hora: string;
+    descricao: string;
+  }>;
 }
 
 type TelaDisplay = 'quorum' | 'metricas';
@@ -56,7 +64,16 @@ export default function DisplayPage() {
   const params = useParams();
   const id = params?.id as string;
 
+  const hojeBelemInicial = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Belem',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
   const [tela, setTela] = useState<TelaDisplay>('quorum');
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [dataSelecionada, setDataSelecionada] = useState<string>(hojeBelemInicial);
   const [dados, setDados] = useState<DisplayPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
@@ -79,6 +96,15 @@ export default function DisplayPage() {
     }
   };
 
+  // Alternância automática entre os painéis (20s)
+  useEffect(() => {
+    if (!autoRotate) return;
+    const t = setInterval(() => {
+      setTela(prev => (prev === 'quorum' ? 'metricas' : 'quorum'));
+    }, 20000);
+    return () => clearInterval(t);
+  }, [autoRotate]);
+
   useEffect(() => {
     const t = setInterval(() => setAgora(new Date()), 1000);
     return () => clearInterval(t);
@@ -90,7 +116,7 @@ export default function DisplayPage() {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort('Timeout de conexão'), 25000);
     try {
-      const res = await fetch(`/api/public/eventos/${id}/display`, {
+      const res = await fetch(`/api/public/eventos/${id}/display?data=${encodeURIComponent(dataSelecionada)}`, {
         cache: 'no-store',
         signal: controller.signal,
       });
@@ -109,7 +135,7 @@ export default function DisplayPage() {
       inFlightRef.current = false;
       setLoading(false);
     }
-  }, [id]);
+  }, [id, dataSelecionada]);
 
   useEffect(() => {
     if (!id) return;
@@ -124,13 +150,16 @@ export default function DisplayPage() {
   const destaques = dados?.quorum_ministerial?.destaques;
   const publicos = dados?.metricas_gerais_publicos;
   const conectado = !erroCarregamento && ultimaAtu !== null;
+  const hojeBelem = dados?.hoje_belem || hojeBelemInicial;
+  const isHoje = dataSelecionada === hojeBelem;
+  const datasDisponiveis = dados?.datas_disponiveis?.length ? dados.datas_disponiveis : [hojeBelem];
 
   if (loading && !dados) {
     return (
       <div className="h-screen w-screen bg-[#041B36] flex items-center justify-center text-white">
         <div className="text-center">
           <div className="w-14 h-14 border-4 border-white/20 border-t-sky-400 rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-white/75 text-base tracking-wide">Carregando Display Ao Vivo...</p>
+          <p className="text-white/75 text-base tracking-wide">Carregando indicadores...</p>
         </div>
       </div>
     );
@@ -156,14 +185,26 @@ export default function DisplayPage() {
 
   return (
     <div
-      className="h-screen w-screen bg-[#041B36] text-white flex flex-col justify-between px-6 py-4 md:px-10 md:py-5 select-none overflow-hidden"
+      className="h-screen w-screen bg-[#041B36] text-white flex flex-col justify-between px-5 py-3.5 md:px-8 md:py-4 select-none overflow-hidden"
       style={{
         backgroundImage: 'radial-gradient(ellipse at top center, rgba(20, 82, 150, 0.28) 0%, transparent 70%)',
       }}
     >
+      <style>{`
+        @keyframes displayTicker {
+          0% { transform: translateX(0%); }
+          100% { transform: translateX(-50%); }
+        }
+        .animate-display-ticker {
+          display: inline-flex;
+          white-space: nowrap;
+          animation: displayTicker 32s linear infinite;
+        }
+      `}</style>
+
       {/* ── CABEÇALHO ── */}
-      <header className="shrink-0 space-y-3">
-        <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-3">
+      <header className="shrink-0 space-y-2.5">
+        <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-2.5">
           <div className="flex items-center gap-4 min-w-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -175,25 +216,34 @@ export default function DisplayPage() {
               }}
             />
             <div className="h-8 w-px bg-white/20 hidden sm:block" />
-            <h1 className="text-xl sm:text-2xl md:text-4xl font-extrabold tracking-tight truncate uppercase">
-              {evento?.nome || '126ª AGO DA COMIEADEPA'}
-            </h1>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight truncate uppercase">
+                {evento?.nome || '126ª AGO DA COMIEADEPA'}
+              </h1>
+              {(evento?.local || evento?.cidade) && (
+                <p className="text-[11px] md:text-xs text-white/60 truncate">
+                  {[evento.local, evento.cidade].filter(Boolean).join(' · ')}
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-4 shrink-0">
             <span
-              className={`flex items-center gap-2 text-xs md:text-sm font-bold uppercase tracking-wider px-3.5 py-1.5 rounded-full ${
-                conectado
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                  : 'bg-red-500/20 text-red-300 border border-red-400/30'
+              className={`flex items-center gap-2 text-xs font-bold uppercase tracking-wider px-3 py-1.5 rounded-full ${
+                !conectado
+                  ? 'bg-red-500/20 text-red-300 border border-red-400/30'
+                  : isHoje
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
               }`}
             >
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
-                  conectado ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+                  !conectado ? 'bg-red-400' : isHoje ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
                 }`}
               />
-              {conectado ? 'AO VIVO' : 'DESCONECTADO'}
+              {!conectado ? 'DESCONECTADO' : isHoje ? 'AO VIVO' : 'HISTÓRICO'}
             </span>
 
             <div className="text-right">
@@ -212,222 +262,294 @@ export default function DisplayPage() {
           </div>
         </div>
 
-        {/* Seletor de Telas Centralizado */}
-        <div className="flex justify-center">
+        {/* Barra de Navegação entre Painéis + Seletor de Datas + Alternância Automática */}
+        <div className="flex flex-wrap items-center justify-center gap-3">
           <div className="inline-flex items-center bg-[#07264A] border border-white/15 rounded-full p-1 gap-1">
             <button
               type="button"
               onClick={() => selecionarTela('quorum')}
-              className={`inline-flex items-center gap-2 px-5 py-1.5 rounded-full text-xs md:text-sm font-bold uppercase tracking-wider transition cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-4 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
                 tela === 'quorum'
                   ? 'bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] text-white shadow-md'
                   : 'text-white/75 hover:text-white'
               }`}
             >
-              <Users className="w-4 h-4" />
+              <Users className="w-3.5 h-3.5" />
               <span>Quórum Ministerial</span>
             </button>
             <button
               type="button"
               onClick={() => selecionarTela('metricas')}
-              className={`inline-flex items-center gap-2 px-5 py-1.5 rounded-full text-xs md:text-sm font-bold uppercase tracking-wider transition cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-4 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
                 tela === 'metricas'
                   ? 'bg-gradient-to-r from-[#0EA5E9] to-[#0284C7] text-white shadow-md'
                   : 'text-white/75 hover:text-white'
               }`}
             >
-              <BarChart3 className="w-4 h-4" />
+              <BarChart3 className="w-3.5 h-3.5" />
               <span>Métricas Gerais</span>
             </button>
           </div>
+
+          <div className="inline-flex items-center gap-2 bg-[#07264A] border border-white/15 rounded-full px-3 py-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-white/60">Data:</span>
+            <select
+              value={dataSelecionada}
+              onChange={e => setDataSelecionada(e.target.value)}
+              className="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer"
+            >
+              {datasDisponiveis.map(d => (
+                <option key={d} value={d} className="bg-[#041B36] text-white">
+                  {d.split('-').reverse().join('/')}
+                  {d === hojeBelem ? ' (Hoje)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {!isHoje && (
+            <button
+              type="button"
+              onClick={() => setDataSelecionada(hojeBelem)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] font-bold uppercase tracking-wider text-amber-200 transition cursor-pointer"
+            >
+              Voltar para hoje
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setAutoRotate(v => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#07264A] border border-white/15 text-[11px] font-bold uppercase tracking-wider text-white/75 hover:text-white transition cursor-pointer"
+            title={autoRotate ? 'Pausar alternância automática' : 'Ativar alternância automática'}
+          >
+            {autoRotate ? <Pause className="w-3 h-3 text-emerald-400" /> : <Play className="w-3 h-3 text-amber-400" />}
+            <span>{autoRotate ? 'Auto 20s' : 'Manual'}</span>
+          </button>
         </div>
       </header>
 
       {/* ── ALERTA DE ERRO DE API ── */}
       {erroCarregamento && (
-        <div className="my-2 bg-red-500/20 border border-red-400/40 rounded-xl px-4 py-2 flex items-center justify-between text-xs md:text-sm text-red-100 shrink-0">
-          <span>⚠️ Falha temporária ao sincronizar indicadores ({erroCarregamento}). Exibindo último estado válido.</span>
+        <div className="my-1.5 bg-red-500/20 border border-red-400/40 rounded-xl px-4 py-1.5 flex items-center justify-between text-xs text-red-100 shrink-0">
+          <span>⚠️ Falha temporária ao sincronizar ({erroCarregamento}). Exibindo último estado válido.</span>
           <button
             type="button"
             onClick={() => void fetchTudo()}
-            className="px-3 py-1 bg-red-500/30 hover:bg-red-500/50 rounded-lg text-xs font-bold uppercase"
+            className="px-3 py-0.5 bg-red-500/30 hover:bg-red-500/50 rounded-lg text-[11px] font-bold uppercase"
           >
             Tentar agora
           </button>
         </div>
       )}
 
-      {/* ── CONTEÚDO PRINCIPAL (16:9 SEM ROLAGEM) ── */}
-      <main className="flex-1 min-h-0 py-4 flex flex-col justify-center">
-        {tela === 'quorum' ? (
-          !destaques?.sessao_vigente ? (
-            <div className="bg-[#07264A]/90 border border-white/15 rounded-3xl p-10 text-center max-w-4xl mx-auto">
-              <h2 className="text-3xl md:text-4xl font-extrabold mb-3">Nenhuma Sessão Plenária Vigente</h2>
-              <p className="text-white/75 text-base md:text-lg">
-                Os indicadores de quórum ministerial serão exibidos assim que houver uma sessão plenária com registros oficiais de presença.
-              </p>
-            </div>
+      {/* ── ÁREA CENTRAL + LATERAL ── */}
+      <main className="flex-1 min-h-0 py-3 grid grid-cols-12 gap-4">
+        {/* Área Central de Destaque (9 colunas) */}
+        <section className="col-span-12 lg:col-span-9 min-h-0 flex flex-col justify-center transition-all duration-500">
+          {tela === 'quorum' ? (
+            !destaques?.sessao_vigente ? (
+              <div className="bg-[#07264A]/90 border border-white/15 rounded-3xl p-10 text-center">
+                <h2 className="text-3xl font-extrabold mb-2">Nenhuma Sessão Plenária Vigente</h2>
+                <p className="text-white/75 text-base">
+                  Os indicadores de quórum ministerial serão exibidos assim que houver uma sessão plenária com registros oficiais.
+                </p>
+              </div>
+            ) : (
+              <div className="h-full flex flex-col justify-between gap-3">
+                <div className="flex-1 bg-[#07264A]/90 border border-white/15 rounded-3xl p-6 md:p-7 flex flex-col justify-center">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+                    <span className="text-xs md:text-sm font-bold uppercase tracking-widest text-emerald-300">
+                      Ministros Presentes na Sessão Vigente
+                    </span>
+                    <span className="px-3.5 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-bold uppercase tracking-wider">
+                      {destaques.sessao_vigente.label}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-end justify-between gap-6">
+                    <div className="flex items-baseline gap-3">
+                      <span className="text-6xl md:text-8xl font-black tabular-nums leading-none text-emerald-300">
+                        {fmtNum(destaques.ministros_presentes_vigente)}
+                      </span>
+                      <span className="text-xl md:text-3xl font-bold text-white/60">
+                        / {fmtNum(destaques.ministros_elegiveis)} elegíveis
+                      </span>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-5xl md:text-7xl font-black tabular-nums leading-none text-[#34D399]">
+                        {destaques.percentual_presenca_vigente.toFixed(1).replace('.', ',')}%
+                      </div>
+                      <div className="text-xs uppercase tracking-widest text-white/65 mt-1">Presença Ministerial</div>
+                    </div>
+                  </div>
+
+                  <div className="w-full h-3.5 bg-white/10 rounded-full overflow-hidden mt-4">
+                    <div
+                      className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-[#22C55E] to-[#4ADE80]"
+                      style={{ width: `${Math.min(100, Math.max(0, destaques.percentual_presenca_vigente))}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 shrink-0">
+                  <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-4">
+                    <div className="text-[11px] uppercase tracking-wider text-white/70 font-bold">Presidentes</div>
+                    <div className="text-3xl md:text-4xl font-black tabular-nums mt-1 text-sky-300">
+                      {fmtNum(destaques.pastores_presidentes_presentes)}
+                    </div>
+                  </div>
+                  <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-4">
+                    <div className="text-[11px] uppercase tracking-wider text-white/70 font-bold">Auxiliares</div>
+                    <div className="text-3xl md:text-4xl font-black tabular-nums mt-1 text-indigo-300">
+                      {fmtNum(destaques.pastores_auxiliares_presentes)}
+                    </div>
+                  </div>
+                  <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-4">
+                    <div className="text-[11px] uppercase tracking-wider text-white/70 font-bold">Jubilados</div>
+                    <div className="text-3xl md:text-4xl font-black tabular-nums mt-1 text-amber-300">
+                      {fmtNum(destaques.pastores_jubilados_presentes)}
+                    </div>
+                  </div>
+                  <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-4">
+                    <div className="text-[11px] uppercase tracking-wider text-white/70 font-bold">Elegíveis</div>
+                    <div className="text-3xl md:text-4xl font-black tabular-nums mt-1 text-white">
+                      {fmtNum(destaques.ministros_elegiveis)}
+                    </div>
+                  </div>
+                  <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-4">
+                    <div className="text-[11px] uppercase tracking-wider text-white/70 font-bold">Ausentes</div>
+                    <div className="text-3xl md:text-4xl font-black tabular-nums mt-1 text-rose-300">
+                      {fmtNum(destaques.ministros_ausentes_vigente)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
           ) : (
-            <div className="h-full flex flex-col justify-between gap-4">
-              {/* Indicador Principal */}
-              <div className="flex-1 bg-[#07264A]/90 border border-white/15 rounded-3xl p-6 md:p-8 flex flex-col justify-center">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                  <span className="text-sm md:text-base font-bold uppercase tracking-widest text-emerald-300">
-                    Ministros Presentes na Sessão Vigente
-                  </span>
-                  <span className="px-4 py-1 rounded-full bg-white/10 border border-white/15 text-xs md:text-sm font-bold uppercase tracking-wider">
-                    Sessão Vigente: {destaques.sessao_vigente.label} ({destaques.sessao_vigente.data_br})
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-end justify-between gap-6">
-                  <div className="flex items-baseline gap-4">
-                    <span className="text-7xl md:text-9xl font-black tabular-nums leading-none text-emerald-300">
-                      {fmtNum(destaques.ministros_presentes_vigente)}
-                    </span>
-                    <span className="text-2xl md:text-4xl font-bold text-white/60">
-                      / {fmtNum(destaques.ministros_elegiveis)} elegíveis
-                    </span>
-                  </div>
-
-                  <div className="text-right">
-                    <div className="text-5xl md:text-7xl font-black tabular-nums leading-none text-[#34D399]">
-                      {destaques.percentual_presenca_vigente.toFixed(1).replace('.', ',')}%
-                    </div>
-                    <div className="text-xs md:text-sm uppercase tracking-widest text-white/65 mt-1">
-                      Presença Ministerial
-                    </div>
-                  </div>
-                </div>
-
-                <div className="w-full h-4 bg-white/10 rounded-full overflow-hidden mt-5">
+            <div className="h-full flex flex-col justify-between gap-3">
+              {linhasMetricas.map(linha => {
+                const pct = linha.dados?.percentual ?? 0;
+                return (
                   <div
-                    className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-[#22C55E] to-[#4ADE80]"
-                    style={{ width: `${Math.min(100, Math.max(0, destaques.percentual_presenca_vigente))}%` }}
-                  />
-                </div>
+                    key={linha.titulo}
+                    className="flex-1 bg-[#07264A]/90 border border-white/15 rounded-2xl overflow-hidden grid grid-cols-12 items-stretch"
+                  >
+                    <div className={`col-span-4 ${linha.badgeBg} px-5 flex items-center gap-3`}>
+                      <Users className="w-7 h-7 md:w-9 md:h-9 text-white shrink-0" />
+                      <div className="h-8 w-px bg-white/25 shrink-0" />
+                      <span className="text-base md:text-xl lg:text-2xl font-extrabold uppercase tracking-tight leading-tight">
+                        {linha.titulo}
+                      </span>
+                    </div>
+
+                    <div className="col-span-3 flex flex-col items-center justify-center px-3 border-r border-white/10">
+                      <span className="text-[10px] md:text-xs font-bold uppercase tracking-widest text-white/65">
+                        Inscritos Efetivados
+                      </span>
+                      <span className="text-3xl md:text-5xl font-black tabular-nums mt-1 text-white">
+                        {linha.dados ? fmtNum(linha.dados.inscritos_efetivados) : '—'}
+                      </span>
+                    </div>
+
+                    <div className="col-span-3 flex flex-col items-center justify-center px-3 border-r border-white/10">
+                      <span className="text-[10px] md:text-xs font-bold uppercase tracking-widest text-white/65">
+                        Check-ins na Plenária
+                      </span>
+                      <span className="text-3xl md:text-5xl font-black tabular-nums mt-1 text-white">
+                        {linha.dados ? fmtNum(linha.dados.checkins_plenaria) : '—'}
+                      </span>
+                    </div>
+
+                    <div className="col-span-2 flex flex-col items-center justify-center px-4">
+                      <span className="text-[10px] md:text-xs font-bold uppercase tracking-widest text-white/65">
+                        Presença
+                      </span>
+                      <span className="text-2xl md:text-4xl font-black tabular-nums mt-1 text-[#4ADE80]">
+                        {linha.dados ? `${pct.toFixed(1).replace('.', ',')}%` : '—'}
+                      </span>
+                      <div className="w-full max-w-[160px] h-2 bg-white/15 rounded-full overflow-hidden mt-1.5">
+                        <div
+                          className="h-full rounded-full bg-[#4ADE80] transition-all duration-700"
+                          style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Área Lateral: Painel Operacional & Avisos (3 colunas) */}
+        <aside className="hidden lg:flex lg:col-span-3 flex-col justify-between gap-3 min-h-0">
+          <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-5 flex-1 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-sky-300 mb-3">
+                <Radio className="w-4 h-4" />
+                <span>Status da Sessão</span>
               </div>
-
-              {/* 5 Cards Ministeriais */}
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 shrink-0">
-                <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-5">
-                  <div className="text-xs uppercase tracking-wider text-white/70 font-bold">Pastores Presidentes</div>
-                  <div className="text-4xl md:text-5xl font-black tabular-nums mt-2 text-sky-300">
-                    {fmtNum(destaques.pastores_presidentes_presentes)}
+              <div className="space-y-2.5 text-sm">
+                <div className="bg-white/5 rounded-xl p-3 border border-white/10">
+                  <div className="text-[11px] uppercase text-white/55 font-bold">Sessão Atual</div>
+                  <div className="font-bold text-white mt-0.5">
+                    {destaques?.sessao_vigente?.label || 'Aguardando registros'}
                   </div>
-                  <div className="text-xs text-white/50 mt-1">Presentes na sessão</div>
                 </div>
-
-                <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-5">
-                  <div className="text-xs uppercase tracking-wider text-white/70 font-bold">Pastores Auxiliares</div>
-                  <div className="text-4xl md:text-5xl font-black tabular-nums mt-2 text-indigo-300">
-                    {fmtNum(destaques.pastores_auxiliares_presentes)}
+                <div className="bg-white/5 rounded-xl p-3 border border-white/10">
+                  <div className="text-[11px] uppercase text-white/55 font-bold">Painel Ativo</div>
+                  <div className="font-bold text-emerald-300 mt-0.5">
+                    {tela === 'quorum' ? 'Quórum Ministerial' : 'Métricas Gerais'}
                   </div>
-                  <div className="text-xs text-white/50 mt-1">Presentes na sessão</div>
                 </div>
-
-                <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-5">
-                  <div className="text-xs uppercase tracking-wider text-white/70 font-bold">Pastores Jubilados</div>
-                  <div className="text-4xl md:text-5xl font-black tabular-nums mt-2 text-amber-300">
-                    {fmtNum(destaques.pastores_jubilados_presentes)}
-                  </div>
-                  <div className="text-xs text-white/50 mt-1">Presentes na sessão</div>
-                </div>
-
-                <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-5">
-                  <div className="text-xs uppercase tracking-wider text-white/70 font-bold">Ministros Elegíveis</div>
-                  <div className="text-4xl md:text-5xl font-black tabular-nums mt-2 text-white">
-                    {fmtNum(destaques.ministros_elegiveis)}
-                  </div>
-                  <div className="text-xs text-white/50 mt-1">Total inscrito ao quórum</div>
-                </div>
-
-                <div className="bg-[#07264A]/90 border border-white/15 rounded-2xl p-5">
-                  <div className="text-xs uppercase tracking-wider text-white/70 font-bold">Ministros Ausentes</div>
-                  <div className="text-4xl md:text-5xl font-black tabular-nums mt-2 text-rose-300">
-                    {fmtNum(destaques.ministros_ausentes_vigente)}
-                  </div>
-                  <div className="text-xs text-white/50 mt-1">Na sessão vigente</div>
+                <div className="bg-white/5 rounded-xl p-3 border border-white/10">
+                  <div className="text-[11px] uppercase text-white/55 font-bold mb-1.5">Últimas Movimentações</div>
+                  {dados?.ultimas_movimentacoes && dados.ultimas_movimentacoes.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {dados.ultimas_movimentacoes.slice(0, 4).map(m => (
+                        <div key={m.id} className="flex items-center justify-between text-xs">
+                          <span className="text-emerald-300 font-medium truncate">{m.descricao}</span>
+                          <span className="font-mono text-white/70 shrink-0 ml-2">{m.hora}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-white/50">Sem movimentações recentes</div>
+                  )}
                 </div>
               </div>
             </div>
-          )
-        ) : (
-          /* ═══════════════════════════════════════════════════════════
-             TELA 2 — MÉTRICAS GERAIS (3 LINHAS HORIZONTAIS)
-             ═══════════════════════════════════════════════════════════ */
-          <div className="h-full flex flex-col justify-between gap-4">
-            {linhasMetricas.map(linha => {
-              const pct = linha.dados?.percentual ?? 0;
-              return (
-                <div
-                  key={linha.titulo}
-                  className="flex-1 bg-[#07264A]/90 border border-white/15 rounded-2xl overflow-hidden grid grid-cols-12 items-stretch"
-                >
-                  {/* Coluna 1: Identificação do Público */}
-                  <div className={`col-span-4 lg:col-span-3 ${linha.badgeBg} px-6 flex items-center gap-4`}>
-                    <Users className="w-8 h-8 md:w-10 md:h-10 text-white shrink-0" />
-                    <div className="h-10 w-px bg-white/25 shrink-0" />
-                    <span className="text-lg md:text-2xl lg:text-3xl font-extrabold uppercase tracking-tight leading-tight">
-                      {linha.titulo}
-                    </span>
-                  </div>
 
-                  {/* Coluna 2: Inscritos Efetivados */}
-                  <div className="col-span-3 lg:col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/10">
-                    <span className="text-[11px] md:text-xs font-bold uppercase tracking-widest text-white/65">
-                      Inscritos Efetivados
-                    </span>
-                    <span className="text-4xl md:text-6xl font-black tabular-nums mt-1 text-white">
-                      {linha.dados ? fmtNum(linha.dados.inscritos_efetivados) : '—'}
-                    </span>
-                  </div>
-
-                  {/* Coluna 3: Check-ins na Plenária */}
-                  <div className="col-span-3 lg:col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/10">
-                    <span className="text-[11px] md:text-xs font-bold uppercase tracking-widest text-white/65">
-                      Check-ins na Plenária
-                    </span>
-                    <span className="text-4xl md:text-6xl font-black tabular-nums mt-1 text-white">
-                      {linha.dados ? fmtNum(linha.dados.checkins_plenaria) : '—'}
-                    </span>
-                  </div>
-
-                  {/* Coluna 4: Presença (%) + Barra */}
-                  <div className="col-span-2 lg:col-span-3 flex flex-col items-center justify-center px-6">
-                    <span className="text-[11px] md:text-xs font-bold uppercase tracking-widest text-white/65">
-                      Presença
-                    </span>
-                    <span className="text-3xl md:text-5xl font-black tabular-nums mt-1 text-[#4ADE80]">
-                      {linha.dados ? `${pct.toFixed(1).replace('.', ',')}%` : '—'}
-                    </span>
-                    <div className="w-full max-w-[220px] h-2.5 bg-white/15 rounded-full overflow-hidden mt-2">
-                      <div
-                        className="h-full rounded-full bg-[#4ADE80] transition-all duration-700"
-                        style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            <div className="bg-sky-500/10 border border-sky-400/20 rounded-xl p-3.5 text-xs text-sky-100/90">
+              <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-sky-300 mb-1">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Informação</span>
+              </div>
+              Dados apurados em tempo real a partir dos registros oficiais de credenciamento e plenárias.
+            </div>
           </div>
-        )}
+        </aside>
       </main>
 
-      {/* ── RODAPÉ ── */}
-      <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs text-white/60 border-t border-white/10 pt-2.5">
-        <span className="font-semibold">
-          SISCOMIEADEPA <span className="mx-1.5 text-white/30">|</span> Display Ao Vivo da 126ª AGO
+      {/* ── RODAPÉ COM FAIXA ANIMADA DE COMUNICADOS ── */}
+      <footer className="shrink-0 bg-[#07264A] border border-white/15 rounded-xl px-4 py-2 flex items-center justify-between gap-4 overflow-hidden">
+        <span className="text-xs font-extrabold uppercase tracking-wider text-sky-300 shrink-0">
+          SISCOMIEADEPA | 126ª AGO
         </span>
-        <span>
-          {ultimaAtu
-            ? `Última sincronização: ${ultimaAtu.toLocaleTimeString('pt-BR')}`
-            : 'Aguardando sincronização...'}
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <RefreshCw className="w-3.5 h-3.5" />
-          Atualização automática em tempo real
+        <div className="flex-1 overflow-hidden">
+          <div className="animate-display-ticker text-xs text-white/85 font-medium gap-12">
+            <span>• Bem-vindos à 126ª AGO da COMIEADEPA •</span>
+            <span>• Mantenha sua credencial visível ao acessar as plenárias •</span>
+            <span>• Atualização automática em tempo real •</span>
+            <span>• Bem-vindos à 126ª AGO da COMIEADEPA •</span>
+            <span>• Mantenha sua credencial visível ao acessar as plenárias •</span>
+            <span>• Atualização automática em tempo real •</span>
+          </div>
+        </div>
+        <span className="text-[11px] text-white/55 font-mono shrink-0">
+          {ultimaAtu ? `Sinc: ${ultimaAtu.toLocaleTimeString('pt-BR')}` : 'Sincronizando...'}
         </span>
       </footer>
     </div>

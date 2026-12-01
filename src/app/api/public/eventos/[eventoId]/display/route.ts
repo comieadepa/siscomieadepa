@@ -5,6 +5,27 @@ import { calcularQuorumMinisterialUnificado } from '@/lib/ago-quorum-unificado';
 const displayCache = new Map<string, { expiresAt: number; payload: unknown }>();
 const CACHE_TTL_MS = 12_000;
 
+const formatterBelemDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Belem',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function listarDatasAteHoje(inicio: string | null, fim: string | null, hoje: string): string[] {
+  if (!inicio) return [hoje];
+  const limite = fim && fim < hoje ? fim : hoje;
+  if (inicio > limite) return [hoje];
+  const datas: string[] = [];
+  const cur = new Date(`${inicio}T12:00:00Z`);
+  const end = new Date(`${limite}T12:00:00Z`);
+  while (cur <= end && datas.length < 31) {
+    datas.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return datas.length > 0 ? datas : [hoje];
+}
+
 async function fetchAllRows<T>(
   buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
 ): Promise<T[]> {
@@ -25,7 +46,7 @@ async function fetchAllRows<T>(
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ eventoId: string }> }
 ) {
   const { eventoId } = await params;
@@ -33,7 +54,12 @@ export async function GET(
     return NextResponse.json({ error: 'Evento inválido.' }, { status: 400 });
   }
 
-  const cached = displayCache.get(eventoId);
+  const hojeBelem = formatterBelemDate.format(new Date());
+  const dataParam = request.nextUrl.searchParams.get('data')?.trim();
+  const dataSelecionada = dataParam && /^\d{4}-\d{2}-\d{2}$/.test(dataParam) ? dataParam : hojeBelem;
+  const cacheKey = `${eventoId}:${dataSelecionada}`;
+
+  const cached = displayCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return NextResponse.json(cached.payload, {
       headers: {
@@ -100,15 +126,19 @@ export async function GET(
       members,
     });
 
-    const plenariaCheckins = checkins.filter(c => c.tipo_checkin === 'plenaria');
-    const plenariaInscricaoIds = new Set(plenariaCheckins.map(c => c.inscricao_id).filter(Boolean));
+    const plenariaCheckinsDia = checkins.filter(c => {
+      if (c.tipo_checkin !== 'plenaria') return false;
+      const dia = c.data_plenaria || (c.created_at ? formatterBelemDate.format(new Date(c.created_at)) : null);
+      return dia === dataSelecionada;
+    });
+    const plenariaInscricaoIdsDia = new Set(plenariaCheckinsDia.map(c => c.inscricao_id).filter(Boolean));
     const efetivadas = inscricoes.filter(i =>
       ['pago', 'isento'].includes(String(i.status_pagamento || '').toLowerCase())
     );
 
     const calcPublico = (predicate: (i: any) => boolean) => {
       const grupo = efetivadas.filter(predicate);
-      const presentes = grupo.filter(i => plenariaInscricaoIds.has(i.id)).length;
+      const presentes = grupo.filter(i => plenariaInscricaoIdsDia.has(i.id)).length;
       const total = grupo.length;
       const pct = total > 0 ? Math.round((presentes / total) * 1000) / 10 : 0;
       return {
@@ -127,25 +157,41 @@ export async function GET(
       String(i.tipo_inscricao || '').toUpperCase().includes('JUVENTUDE')
     );
 
-    const ultimaData = quorumCalculado.plenarias_datas[quorumCalculado.plenarias_datas.length - 1] || null;
-    const sessaoVigente = ultimaData
-      ? {
-          data_iso: ultimaData,
-          data_br: ultimaData.split('-').reverse().join('/'),
-          label: `Plenária ${ultimaData.split('-').reverse().join('/')}`,
-        }
-      : null;
+    const dataBr = dataSelecionada.split('-').reverse().join('/');
+    const sessaoVigente = {
+      data_iso: dataSelecionada,
+      data_br: dataBr,
+      label: `Plenária ${dataBr}`,
+    };
 
     const sub = quorumCalculado.destaques.subtotal_ministerial;
     const ministrosTotal = sub.total;
-    const ministrosPresentes = ultimaData ? (sub.presentes_por_plenaria[ultimaData] ?? sub.presentes) : sub.presentes;
+    const ministrosPresentes = sub.presentes_por_plenaria[dataSelecionada] ?? 0;
     const ministrosPct = ministrosTotal > 0 ? Math.round((ministrosPresentes / ministrosTotal) * 1000) / 10 : 0;
 
-    const getPresentesSessao = (cat: typeof sub) =>
-      ultimaData ? (cat.presentes_por_plenaria[ultimaData] ?? cat.presentes) : cat.presentes;
+    const getPresentesDia = (cat: typeof sub) => cat.presentes_por_plenaria[dataSelecionada] ?? 0;
+
+    const ultimasMovimentacoes = [...plenariaCheckinsDia]
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .slice(0, 5)
+      .map(c => ({
+        id: c.id,
+        hora: new Date(c.created_at).toLocaleTimeString('pt-BR', {
+          timeZone: 'America/Belem',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        descricao: 'Check-in na Plenária',
+      }));
+
+    const datasDisponiveis = listarDatasAteHoje(evento.data_inicio, evento.data_fim, hojeBelem);
 
     const payload = {
       evento,
+      data_selecionada: dataSelecionada,
+      hoje_belem: hojeBelem,
+      datas_disponiveis: datasDisponiveis,
       quorum_ministerial: {
         destaques: {
           sessao_vigente: sessaoVigente,
@@ -153,9 +199,9 @@ export async function GET(
           ministros_presentes_vigente: ministrosPresentes,
           ministros_ausentes_vigente: Math.max(0, ministrosTotal - ministrosPresentes),
           percentual_presenca_vigente: ministrosPct,
-          pastores_presidentes_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_presidentes),
-          pastores_auxiliares_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_auxiliares),
-          pastores_jubilados_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_jubilados),
+          pastores_presidentes_presentes: getPresentesDia(quorumCalculado.destaques.pastores_presidentes),
+          pastores_auxiliares_presentes: getPresentesDia(quorumCalculado.destaques.pastores_auxiliares),
+          pastores_jubilados_presentes: getPresentesDia(quorumCalculado.destaques.pastores_jubilados),
         },
       },
       metricas_gerais_publicos: {
@@ -167,9 +213,10 @@ export async function GET(
         aemadepa,
         juventude,
       },
+      ultimas_movimentacoes: ultimasMovimentacoes,
     };
 
-    displayCache.set(eventoId, {
+    displayCache.set(cacheKey, {
       expiresAt: Date.now() + CACHE_TTL_MS,
       payload,
     });
