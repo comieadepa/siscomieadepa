@@ -2,7 +2,11 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
-import { Users, BarChart3, Loader2 } from 'lucide-react';
+import { Users, BarChart3, Calendar, UserCheck, CalendarX2, RefreshCw, Clock } from 'lucide-react';
+
+const inter = { className: "font-['Inter',sans-serif]" };
+const robotoCondensed = { className: "font-['Roboto_Condensed',sans-serif]" };
+const robotoMono = { className: "font-['Roboto_Mono',monospace]" };
 
 interface Evento {
   id: string;
@@ -54,7 +58,6 @@ interface DisplayPayload {
 type TelaDisplay = 'quorum' | 'metricas';
 
 const fmtNum = (n: number | null | undefined) => (n ?? 0).toLocaleString('pt-BR');
-const fmtDataBr = (iso: string) => (iso ? iso.split('-').reverse().join('/') : '—');
 
 export default function DisplayPage() {
   const params = useParams();
@@ -99,13 +102,8 @@ export default function DisplayPage() {
   }, []);
 
   const fetchTudo = useCallback(
-    async (targetDate: string, silent = false) => {
+    async (targetDate: string) => {
       if (!id) return;
-
-      if (!silent) {
-        setLoading(true);
-        setDados(null);
-      }
 
       if (activeControllerRef.current) {
         activeControllerRef.current.abort('Nova consulta iniciada');
@@ -144,12 +142,11 @@ export default function DisplayPage() {
     [id]
   );
 
-  // Consulta imediata ao montar ou trocar data + atualização automática silenciosa a cada 15s
   useEffect(() => {
     if (!id) return;
-    void fetchTudo(dataSelecionada, false);
+    void fetchTudo(dataSelecionada);
     const t = setInterval(() => {
-      void fetchTudo(dataSelecionada, true);
+      void fetchTudo(dataSelecionada);
     }, 15000);
     return () => {
       clearInterval(t);
@@ -163,259 +160,385 @@ export default function DisplayPage() {
   const destaques = dados?.quorum_ministerial?.destaques;
   const publicos = dados?.metricas_gerais_publicos;
   const conectado = !erroCarregamento && ultimaAtu !== null;
-  const datasDisponiveis = dados?.datas_disponiveis ?? [dataSelecionada];
+  const hojeBelem = dados?.hoje_belem || hojeBelemInicial;
+  const isHoje = dataSelecionada === hojeBelem;
+  const datasDisponiveis = dados?.datas_disponiveis?.length ? dados.datas_disponiveis : [hojeBelem];
+  const dataRefBr = dataSelecionada.split('-').reverse().join('/');
 
-  const pct = Math.min(100, Math.max(0, destaques?.percentual_presenca_vigente ?? 0));
-  const ringRadius = 78;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCircumference - (pct / 100) * ringCircumference;
+  const pctPresenca = Math.min(100, Math.max(0, destaques?.percentual_presenca_vigente ?? 0));
+  const radius = 136;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (pctPresenca / 100) * circumference;
 
-  const horaBelem = new Intl.DateTimeFormat('pt-BR', {
-    timeZone: 'America/Belem',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).format(agora);
+  if (loading && !dados) {
+    return (
+      <div
+        className={`${inter.className} w-screen h-[100dvh] bg-[#03132E] flex items-center justify-center text-[#F8FAFC]`}
+      >
+        <div className="text-center">
+          <div className="w-16 h-16 border-4 border-white/20 border-t-[#FFC928] rounded-full animate-spin mx-auto mb-4" />
+          <p className="text-[#F8FAFC]/80 text-xl font-bold tracking-wider uppercase">
+            Carregando painel oficial...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const linhasMetricas = [
+    {
+      titulo: 'MINISTROS',
+      dados: publicos?.ministros,
+      badgeBg: 'bg-[#0046A8]',
+    },
+    {
+      titulo: 'AEMADEPA',
+      dados: publicos?.aemadepa,
+      badgeBg: 'bg-[#5B21B6]',
+    },
+    {
+      titulo: 'JUVENTUDE COMIEADEPA',
+      dados: publicos?.juventude,
+      badgeBg: 'bg-[#B45309]',
+    },
+  ];
 
   return (
-    <div className="min-h-screen lg:h-screen w-screen bg-[#061121] bg-[radial-gradient(ellipse_at_top,#0d2240_0%,#061121_72%)] text-white flex flex-col justify-between overflow-x-hidden lg:overflow-hidden select-none">
-      {/* ── CABEÇALHO INSTITUCIONAL ── */}
-      <header className="w-full px-6 lg:px-12 pt-5 pb-4 border-b border-[#D4AF37]/25 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="h-10 w-1.5 bg-[#D4AF37] rounded-full shrink-0" />
-          <div className="min-w-0">
-            <p className="text-[11px] font-bold tracking-[0.28em] text-[#D4AF37] uppercase">
-              COMIEADEPA · PAINEL OFICIAL
-            </p>
-            <h1 className="text-xl lg:text-2xl font-extrabold tracking-tight text-white truncate">
-              {evento?.nome ?? '126ª AGO — Assembleia Geral Ordinária'}
-            </h1>
-          </div>
+    <div
+      className={`${inter.className} relative w-screen h-[100dvh] overflow-hidden bg-[#03132E] text-[#F8FAFC] flex flex-col justify-between select-none`}
+      style={{
+        backgroundImage:
+          'radial-gradient(circle at 50% 18%, rgba(0, 140, 255, 0.25) 0%, rgba(6, 29, 69, 0.85) 45%, #03132E 100%)',
+      }}
+    >
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Roboto+Condensed:wght@700;900&family=Roboto+Mono:wght@700&display=swap');`}</style>
+      {/* ── CABEÇALHO (104px em 1920x1080) ── */}
+      <header className="shrink-0 h-[9.6dvh] min-h-[72px] bg-[#061D45]/90 border-b border-[#008CFF]/30 px-[2.3vw] flex items-center justify-between gap-4 z-10">
+        {/* Identificação do Evento */}
+        <div className="flex flex-col justify-center min-w-0">
+          <span className="text-[clamp(11px,1.04vw,20px)] font-bold uppercase tracking-[3px] text-[#FFE17A] leading-tight">
+            COMIEADEPA · PAINEL OFICIAL
+          </span>
+          <h1 className="text-[clamp(18px,1.875vw,36px)] font-black uppercase tracking-tight text-[#F8FAFC] leading-none mt-1 truncate">
+            {evento?.nome || '126ª AGO DA COMIEADEPA'}
+          </h1>
         </div>
 
-        {/* Controles: Data de Referência + Navegação Manual + Relógio */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 bg-[#0B1E3B]/90 border border-[#D4AF37]/40 rounded-lg px-3 py-1.5">
-            <span className="text-[11px] font-bold tracking-widest text-[#D4AF37] uppercase">
-              Data
+        {/* Controles Centrais + Relógio */}
+        <div className="flex items-center gap-[1vw] shrink-0">
+          {/* Seletor de Data */}
+          <div className="h-[4.6dvh] min-h-[38px] bg-[#03132E] border border-[#008CFF]/40 rounded-xl px-3 flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-[#FFC928] shrink-0" />
+            <span className="text-xs font-bold uppercase tracking-wider text-[#F8FAFC]/70 hidden xl:inline">
+              DATA
             </span>
             <select
-              aria-label="Selecionar data de referência"
               value={dataSelecionada}
               onChange={e => setDataSelecionada(e.target.value)}
-              className="bg-transparent text-white font-bold text-sm lg:text-base focus:outline-none cursor-pointer tabular-nums"
+              className="bg-transparent text-[clamp(12px,0.9vw,18px)] font-bold text-[#F8FAFC] focus:outline-none cursor-pointer"
             >
               {datasDisponiveis.map(d => (
-                <option key={d} value={d} className="bg-[#061121] text-white">
-                  {fmtDataBr(d)}
+                <option key={d} value={d} className="bg-[#03132E] text-[#F8FAFC]">
+                  {d.split('-').reverse().join('/')}
+                  {d === hojeBelem ? ' (Hoje)' : ''}
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="flex items-center bg-[#0B1E3B]/80 border border-white/15 rounded-lg p-1">
+          {!isHoje && (
             <button
               type="button"
-              onClick={() => selecionarTela('quorum')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold tracking-wider uppercase transition ${
-                tela === 'quorum'
-                  ? 'bg-[#D4AF37] text-[#061121]'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+              onClick={() => setDataSelecionada(hojeBelem)}
+              className="h-[4.6dvh] min-h-[38px] px-3 rounded-xl bg-[#FFC928] text-[#03132E] text-xs font-black uppercase tracking-wider cursor-pointer hover:bg-[#FFE17A] transition"
             >
-              <Users className="w-3.5 h-3.5" />
-              Quórum
+              Hoje
             </button>
-            <button
-              type="button"
-              onClick={() => selecionarTela('metricas')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold tracking-wider uppercase transition ${
-                tela === 'metricas'
-                  ? 'bg-[#D4AF37] text-[#061121]'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              Métricas Gerais
-            </button>
-          </div>
+          )}
 
-          <div className="flex items-center gap-2.5 pl-2 border-l border-white/15">
+          {/* Botão Quórum */}
+          <button
+            type="button"
+            onClick={() => selecionarTela('quorum')}
+            className={`h-[4.6dvh] min-h-[38px] px-4 rounded-xl inline-flex items-center gap-2 text-[clamp(11px,0.85vw,16px)] font-black uppercase tracking-wider transition cursor-pointer ${
+              tela === 'quorum'
+                ? 'bg-[#FFC928] text-[#03132E] shadow-[0_0_20px_rgba(255,201,40,0.35)]'
+                : 'bg-[#03132E] border border-white/20 text-[#F8FAFC]/80 hover:text-white'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>QUÓRUM</span>
+          </button>
+
+          {/* Botão Métricas Gerais */}
+          <button
+            type="button"
+            onClick={() => selecionarTela('metricas')}
+            className={`h-[4.6dvh] min-h-[38px] px-4 rounded-xl inline-flex items-center gap-2 text-[clamp(11px,0.85vw,16px)] font-black uppercase tracking-wider transition cursor-pointer ${
+              tela === 'metricas'
+                ? 'bg-[#FFC928] text-[#03132E] shadow-[0_0_20px_rgba(255,201,40,0.35)]'
+                : 'bg-[#03132E] border border-white/20 text-[#F8FAFC]/80 hover:text-white'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4" />
+            <span>MÉTRICAS GERAIS</span>
+          </button>
+
+          {/* Status Online + Relógio */}
+          <div className="h-[4.6dvh] min-h-[38px] pl-3 flex items-center gap-2.5 border-l border-white/15">
             <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                conectado ? 'bg-emerald-400 shadow-[0_0_10px_#34d399]' : 'bg-amber-400'
+              className={`w-3 h-3 rounded-full shrink-0 ${
+                !conectado ? 'bg-red-500' : isHoje ? 'bg-[#00E5A0] animate-pulse' : 'bg-[#FFC928]'
               }`}
-              title={conectado ? 'Conectado' : erroCarregamento || 'Sincronizando'}
+              title={!conectado ? 'Desconectado' : isHoje ? 'Online / Ao Vivo' : 'Modo Histórico'}
             />
-            <span className="text-lg lg:text-xl font-bold tracking-widest tabular-nums text-[#E5C158]">
-              {horaBelem}
+            <span
+              className={`${robotoMono.className} text-[clamp(18px,1.5vw,28px)] font-bold tabular-nums tracking-tight text-[#F8FAFC]`}
+            >
+              {agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
           </div>
         </div>
       </header>
 
-      {/* ── CONTEÚDO PRINCIPAL 16:9 ── */}
-      <main className="flex-1 w-full px-6 lg:px-14 py-6 flex flex-col justify-center">
-        {loading && !dados ? (
-          <div className="flex flex-col items-center justify-center gap-4 py-20">
-            <Loader2 className="w-12 h-12 text-[#D4AF37] animate-spin" />
-            <p className="text-lg font-semibold tracking-[0.2em] uppercase text-[#E5C158]">
-              Carregando dados de {fmtDataBr(dataSelecionada)}...
-            </p>
-          </div>
-        ) : tela === 'quorum' ? (
-          <div className="w-full max-w-[1600px] mx-auto flex flex-col justify-between gap-8 lg:gap-10">
-            {/* Faixa Superior: Data em Destaque + Número Monumental + Indicador Circular */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-8">
-              <div className="lg:col-span-8 flex flex-col items-center lg:items-start text-center lg:text-left">
-                <div className="inline-flex items-center gap-2.5 px-4 py-1 rounded-full border border-[#D4AF37]/50 bg-[#D4AF37]/10 mb-3">
-                  <span className="text-xs lg:text-sm font-bold tracking-[0.25em] uppercase text-[#F3D677]">
-                    Quórum Ministerial · Referência {fmtDataBr(dados?.data_selecionada || dataSelecionada)}
+      {erroCarregamento && (
+        <div className="mx-[4.375vw] mt-2 bg-red-600/90 rounded-xl px-4 py-1.5 flex items-center justify-between text-xs font-bold text-white z-10">
+          <span>Falha ao sincronizar ({erroCarregamento}). Exibindo último estado válido.</span>
+          <button
+            type="button"
+            onClick={() => void fetchTudo(dataSelecionada)}
+            className="px-3 py-0.5 bg-white text-red-700 rounded-lg font-black uppercase cursor-pointer"
+          >
+            Tentar agora
+          </button>
+        </div>
+      )}
+
+      {/* ── CONTEÚDO PRINCIPAL (Margens laterais 84px = 4.375vw) ── */}
+      <main className="flex-1 min-h-0 px-[4.375vw] py-[2dvh] flex flex-col justify-between gap-[1.8dvh] z-10">
+        {tela === 'quorum' ? (
+          <>
+            {/* Faixa Quórum Ministerial + Área Principal */}
+            <div className="flex-1 min-h-0 flex items-center justify-between gap-[3vw]">
+              {/* Coluna Esquerda: Faixa + Título + Ícone + Número Principal */}
+              <div className="flex-1 min-w-0 flex flex-col justify-center">
+                <div className="inline-flex items-center gap-3 self-start px-5 py-2 rounded-full bg-[#061D45]/90 border border-[#FFC928]/60 mb-[2.2dvh]">
+                  <Users className="w-5 h-5 text-[#FFC928]" />
+                  <span className="text-[clamp(13px,1.15vw,22px)] font-bold uppercase tracking-[3px] text-[#FFE17A]">
+                    QUÓRUM MINISTERIAL · REFERÊNCIA {dataRefBr}
                   </span>
                 </div>
 
-                <p className="text-sm lg:text-base font-bold tracking-[0.3em] uppercase text-slate-300 mt-1">
-                  Ministros Presentes
-                </p>
-                <div className="text-[6.5rem] sm:text-[8.5rem] lg:text-[10.5rem] font-black tracking-tight leading-none tabular-nums text-white mt-1">
-                  {fmtNum(destaques?.ministros_presentes_vigente)}
+                <div className="text-[clamp(16px,1.45vw,28px)] font-bold uppercase tracking-[3px] text-[#F8FAFC]/90 mb-[1dvh]">
+                  MINISTROS PRESENTES
+                </div>
+
+                <div className="flex items-center gap-[2.5vw]">
+                  <div className="w-[6.8vw] min-w-[72px] h-[9.2dvh] min-h-[64px] rounded-2xl bg-[#0046A8]/40 border border-[#00D9FF]/40 flex items-center justify-center shrink-0">
+                    <Users className="w-[3.8vw] h-[3.8vw] min-w-[40px] min-h-[40px] text-[#00D9FF]" />
+                  </div>
+                  <div className="h-[10dvh] w-px bg-white/25 shrink-0" />
+                  <div
+                    className={`${robotoCondensed.className} text-[clamp(84px,11.45vw,220px)] font-black tabular-nums leading-[0.95] text-[#F8FAFC] drop-shadow-[0_0_35px_rgba(0,140,255,0.45)]`}
+                  >
+                    {fmtNum(destaques?.ministros_presentes_vigente)}
+                  </div>
                 </div>
               </div>
 
-              {/* Grande Indicador Circular de Percentual */}
-              <div className="lg:col-span-4 flex flex-col items-center justify-center">
-                <div className="relative w-48 h-48 lg:w-56 lg:h-56 flex items-center justify-center">
-                  <svg className="w-full h-full -rotate-90" viewBox="0 0 180 180">
-                    <circle
-                      cx="90"
-                      cy="90"
-                      r={ringRadius}
-                      fill="none"
-                      stroke="rgba(212, 175, 55, 0.16)"
-                      strokeWidth="12"
-                    />
-                    <circle
-                      cx="90"
-                      cy="90"
-                      r={ringRadius}
-                      fill="none"
-                      stroke="#D4AF37"
-                      strokeWidth="12"
-                      strokeLinecap="round"
-                      strokeDasharray={ringCircumference}
-                      strokeDashoffset={ringOffset}
-                      className="transition-all duration-700 ease-out"
-                    />
-                  </svg>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className="text-4xl lg:text-5xl font-black tabular-nums text-white">
-                      {pct.toFixed(1)}%
-                    </span>
-                    <span className="text-[11px] font-bold tracking-[0.25em] uppercase text-[#E5C158] mt-1">
-                      Presença
-                    </span>
-                  </div>
+              {/* Coluna Direita: Gráfico Circular de Presença (326x326 em 1920x1080) */}
+              <div className="shrink-0 relative w-[17vw] min-w-[200px] max-w-[326px] aspect-square flex items-center justify-center">
+                <svg viewBox="0 0 326 326" className="w-full h-full -rotate-90">
+                  <circle
+                    cx="163"
+                    cy="163"
+                    r={radius}
+                    fill="rgba(6, 29, 69, 0.85)"
+                    stroke="rgba(255, 255, 255, 0.12)"
+                    strokeWidth="22"
+                  />
+                  <circle
+                    cx="163"
+                    cy="163"
+                    r={radius}
+                    fill="transparent"
+                    stroke="#FFC928"
+                    strokeWidth="22"
+                    strokeLinecap="round"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={strokeDashoffset}
+                    className="transition-all duration-700"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <Users className="w-8 h-8 text-[#FFC928] mb-1" />
+                  <span
+                    className={`${robotoCondensed.className} text-[clamp(36px,4.375vw,84px)] font-black tabular-nums leading-none text-[#F8FAFC]`}
+                  >
+                    {pctPresenca.toFixed(1).replace('.', ',')}%
+                  </span>
+                  <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[3px] text-[#FFE17A] mt-1">
+                    PRESENÇA
+                  </span>
                 </div>
               </div>
             </div>
 
-            {/* Faixa Horizontal: Presidentes, Auxiliares e Jubilados com divisórias elegantes */}
-            <div className="border-y border-[#D4AF37]/30 py-6 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#D4AF37]/25">
-              <div className="px-6 py-3 sm:py-0 flex flex-col items-center text-center">
-                <span className="text-xs lg:text-sm font-bold tracking-[0.25em] uppercase text-[#E5C158]">
-                  Pastores Presidentes
-                </span>
-                <span className="text-5xl lg:text-6xl font-black tabular-nums text-white mt-2">
+            {/* Painel das Categorias (1752x136 em 1920x1080) */}
+            <div className="shrink-0 h-[12.6dvh] min-h-[96px] bg-[#061D45]/95 border border-[#008CFF]/40 rounded-2xl grid grid-cols-3 divide-x divide-white/15">
+              <div className="px-6 flex items-center justify-center gap-5">
+                <UserCheck className="w-9 h-9 text-[#FFC928] shrink-0" />
+                <div className="text-left">
+                  <div className="text-[clamp(12px,1.25vw,24px)] font-extrabold uppercase leading-tight text-[#F8FAFC]/85">
+                    PASTORES
+                    <br />
+                    PRESIDENTES
+                  </div>
+                </div>
+                <div className="h-12 w-px bg-white/20" />
+                <div
+                  className={`${robotoCondensed.className} text-[clamp(40px,4.58vw,88px)] font-black tabular-nums leading-none text-[#F8FAFC]`}
+                >
                   {fmtNum(destaques?.pastores_presidentes_presentes)}
-                </span>
+                </div>
               </div>
-              <div className="px-6 py-3 sm:py-0 flex flex-col items-center text-center">
-                <span className="text-xs lg:text-sm font-bold tracking-[0.25em] uppercase text-[#E5C158]">
-                  Pastores Auxiliares
-                </span>
-                <span className="text-5xl lg:text-6xl font-black tabular-nums text-white mt-2">
-                  {fmtNum(destaques?.pastores_auxiliares_presentes)}
-                </span>
-              </div>
-              <div className="px-6 py-3 sm:py-0 flex flex-col items-center text-center">
-                <span className="text-xs lg:text-sm font-bold tracking-[0.25em] uppercase text-[#E5C158]">
-                  Pastores Jubilados
-                </span>
-                <span className="text-5xl lg:text-6xl font-black tabular-nums text-white mt-2">
-                  {fmtNum(destaques?.pastores_jubilados_presentes)}
-                </span>
-              </div>
-            </div>
 
-            {/* Faixa Inferior: Elegíveis e Ausentes */}
-            <div className="grid grid-cols-2 divide-x divide-white/15 max-w-3xl w-full mx-auto">
-              <div className="px-6 flex flex-col items-center text-center">
-                <span className="text-xs font-bold tracking-[0.25em] uppercase text-slate-400">
-                  Ministros Elegíveis
-                </span>
-                <span className="text-3xl lg:text-4xl font-extrabold tabular-nums text-slate-100 mt-1">
-                  {fmtNum(destaques?.ministros_elegiveis)}
-                </span>
-              </div>
-              <div className="px-6 flex flex-col items-center text-center">
-                <span className="text-xs font-bold tracking-[0.25em] uppercase text-slate-400">
-                  Ausentes na Data
-                </span>
-                <span className="text-3xl lg:text-4xl font-extrabold tabular-nums text-slate-300 mt-1">
-                  {fmtNum(destaques?.ministros_ausentes_vigente)}
-                </span>
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* ── PAINEL MÉTRICAS GERAIS (MESMA IDENTIDADE) ── */
-          <div className="w-full max-w-[1600px] mx-auto flex flex-col gap-10">
-            <div className="flex flex-col items-center text-center">
-              <div className="inline-flex items-center gap-2.5 px-4 py-1 rounded-full border border-[#D4AF37]/50 bg-[#D4AF37]/10 mb-2">
-                <span className="text-xs lg:text-sm font-bold tracking-[0.25em] uppercase text-[#F3D677]">
-                  Métricas Gerais · Referência {fmtDataBr(dados?.data_selecionada || dataSelecionada)}
-                </span>
-              </div>
-              <h2 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
-                Públicos da 126ª AGO em Plenária
-              </h2>
-            </div>
-
-            <div className="border-y border-[#D4AF37]/30 py-8 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#D4AF37]/25">
-              {[
-                { titulo: 'Ministros', data: publicos?.ministros },
-                { titulo: 'AEMADEPA', data: publicos?.aemadepa },
-                { titulo: 'Juventude', data: publicos?.juventude },
-              ].map(item => (
-                <div key={item.titulo} className="px-6 py-4 md:py-0 flex flex-col items-center text-center">
-                  <span className="text-sm font-bold tracking-[0.28em] uppercase text-[#E5C158]">
-                    {item.titulo}
-                  </span>
-                  <div className="text-6xl lg:text-7xl font-black tabular-nums text-white mt-3">
-                    {fmtNum(item.data?.checkins_plenaria)}
-                  </div>
-                  <div className="mt-2 text-lg font-bold tabular-nums text-[#D4AF37]">
-                    {(item.data?.percentual ?? 0).toFixed(1)}% de presença
-                  </div>
-                  <div className="mt-1 text-xs font-semibold tracking-wider uppercase text-slate-400">
-                    {fmtNum(item.data?.inscritos_efetivados)} inscritos efetivados
+              <div className="px-6 flex items-center justify-center gap-5">
+                <UserCheck className="w-9 h-9 text-[#00D9FF] shrink-0" />
+                <div className="text-left">
+                  <div className="text-[clamp(12px,1.25vw,24px)] font-extrabold uppercase leading-tight text-[#F8FAFC]/85">
+                    PASTORES
+                    <br />
+                    AUXILIARES
                   </div>
                 </div>
-              ))}
+                <div className="h-12 w-px bg-white/20" />
+                <div
+                  className={`${robotoCondensed.className} text-[clamp(40px,4.58vw,88px)] font-black tabular-nums leading-none text-[#F8FAFC]`}
+                >
+                  {fmtNum(destaques?.pastores_auxiliares_presentes)}
+                </div>
+              </div>
+
+              <div className="px-6 flex items-center justify-center gap-5">
+                <UserCheck className="w-9 h-9 text-[#FFE17A] shrink-0" />
+                <div className="text-left">
+                  <div className="text-[clamp(12px,1.25vw,24px)] font-extrabold uppercase leading-tight text-[#F8FAFC]/85">
+                    PASTORES
+                    <br />
+                    JUBILADOS
+                  </div>
+                </div>
+                <div className="h-12 w-px bg-white/20" />
+                <div
+                  className={`${robotoCondensed.className} text-[clamp(40px,4.58vw,88px)] font-black tabular-nums leading-none text-[#F8FAFC]`}
+                >
+                  {fmtNum(destaques?.pastores_jubilados_presentes)}
+                </div>
+              </div>
             </div>
+
+            {/* Indicadores Elegíveis / Ausentes (1280x128 centralizado) */}
+            <div className="shrink-0 h-[11.8dvh] min-h-[86px] max-w-[66.7vw] w-full mx-auto bg-[#061D45]/80 border border-white/15 rounded-2xl grid grid-cols-2 divide-x divide-white/15">
+              <div className="px-8 flex items-center justify-center gap-5">
+                <Users className="w-9 h-9 text-[#00D9FF] shrink-0" />
+                <div>
+                  <div className="text-[clamp(11px,1.04vw,20px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/75">
+                    MINISTROS ELEGÍVEIS
+                  </div>
+                  <div
+                    className={`${robotoCondensed.className} text-[clamp(36px,3.75vw,72px)] font-black tabular-nums leading-none text-[#F8FAFC] mt-0.5`}
+                  >
+                    {fmtNum(destaques?.ministros_elegiveis)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-8 flex items-center justify-center gap-5">
+                <CalendarX2 className="w-9 h-9 text-[#FFC928] shrink-0" />
+                <div>
+                  <div className="text-[clamp(11px,1.04vw,20px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/75">
+                    AUSENTES NA DATA
+                  </div>
+                  <div
+                    className={`${robotoCondensed.className} text-[clamp(36px,3.75vw,72px)] font-black tabular-nums leading-none text-[#F8FAFC] mt-0.5`}
+                  >
+                    {fmtNum(destaques?.ministros_ausentes_vigente)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </>
+        ) : (
+          /* ── TELA 2: MÉTRICAS GERAIS ── */
+          <div className="flex-1 min-h-0 flex flex-col gap-[2dvh] justify-between">
+            {linhasMetricas.map(linha => {
+              const pct = linha.dados?.percentual ?? 0;
+              return (
+                <div
+                  key={linha.titulo}
+                  className="flex-1 min-h-0 bg-[#061D45]/95 border border-[#008CFF]/35 rounded-2xl overflow-hidden grid grid-cols-12 items-stretch"
+                >
+                  <div className={`col-span-4 ${linha.badgeBg} px-7 flex items-center gap-4`}>
+                    <Users className="w-10 h-10 text-[#F8FAFC] shrink-0" />
+                    <span className="text-[clamp(18px,1.8vw,34px)] font-black uppercase tracking-tight leading-tight text-[#F8FAFC]">
+                      {linha.titulo}
+                    </span>
+                  </div>
+
+                  <div className="col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/15">
+                    <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/70">
+                      INSCRITOS EFETIVADOS
+                    </span>
+                    <span
+                      className={`${robotoCondensed.className} text-[clamp(42px,4.5vw,86px)] font-black tabular-nums leading-none mt-1 text-[#F8FAFC]`}
+                    >
+                      {linha.dados ? fmtNum(linha.dados.inscritos_efetivados) : '—'}
+                    </span>
+                  </div>
+
+                  <div className="col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/15">
+                    <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/70">
+                      CHECK-INS NA PLENÁRIA
+                    </span>
+                    <span
+                      className={`${robotoCondensed.className} text-[clamp(42px,4.5vw,86px)] font-black tabular-nums leading-none mt-1 text-[#F8FAFC]`}
+                    >
+                      {linha.dados ? fmtNum(linha.dados.checkins_plenaria) : '—'}
+                    </span>
+                  </div>
+
+                  <div className="col-span-2 flex flex-col items-center justify-center px-4">
+                    <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[2px] text-[#F8FAFC]/70">
+                      PRESENÇA
+                    </span>
+                    <span
+                      className={`${robotoCondensed.className} text-[clamp(38px,3.8vw,74px)] font-black tabular-nums leading-none mt-1 text-[#00E5A0]`}
+                    >
+                      {linha.dados ? `${pct.toFixed(1).replace('.', ',')}%` : '—'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </main>
 
-      {/* ── RODAPÉ DISCRETO ── */}
-      <footer className="w-full px-6 lg:px-12 py-3 border-t border-white/10 flex flex-wrap items-center justify-between text-[11px] tracking-wider uppercase text-slate-400">
-        <span>SISCOMIEADEPA · Atualização automática a cada 15s</span>
-        <span>
-          {erroCarregamento
-            ? `Aviso: ${erroCarregamento}`
-            : ultimaAtu
-              ? `Última sincronização: ${ultimaAtu.toLocaleTimeString('pt-BR', { timeZone: 'America/Belem' })}`
-              : 'Sincronizando...'}
+      {/* ── RODAPÉ (64px em 1920x1080) ── */}
+      <footer className="shrink-0 h-[5.9dvh] min-h-[44px] bg-[#061D45]/95 border-t border-[#008CFF]/30 px-[2.3vw] flex items-center justify-between text-[clamp(11px,0.94vw,18px)] text-[#F8FAFC]/75 z-10">
+        <span className="inline-flex items-center gap-2 font-semibold uppercase tracking-wider">
+          <RefreshCw className="w-4 h-4 text-[#00D9FF]" />
+          <span>SISCOMIEADEPA · ATUALIZAÇÃO AUTOMÁTICA A CADA 15S</span>
+        </span>
+        <span className="inline-flex items-center gap-2 font-mono font-bold">
+          <Clock className="w-4 h-4 text-[#FFC928]" />
+          <span>
+            ÚLTIMA SINCRONIZAÇÃO:{' '}
+            {ultimaAtu
+              ? ultimaAtu.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+              : '—'}
+          </span>
         </span>
       </footer>
     </div>
