@@ -95,30 +95,12 @@ export async function GET(
           .select('id, inscricao_id, tipo_checkin, data_plenaria, created_at')
           .eq('evento_id', eventoId)
           .eq('tipo_checkin', 'plenaria')
+          .eq('data_plenaria', dataSelecionada)
           .range(from, to)
       ),
     ]);
 
-    // Buscar apenas os members correspondentes aos CPFs inscritos (evita baixar toda a tabela members)
-    const cpfsUnicos = Array.from(
-      new Set(
-        inscricoes
-          .map(i => String(i.cpf || '').replace(/\D/g, ''))
-          .filter(c => c.length >= 11)
-      )
-    );
-    const memberBatches: PromiseLike<{ data: any[] | null; error: unknown }>[] = [];
-    for (let i = 0; i < cpfsUnicos.length; i += 250) {
-      const slice = cpfsUnicos.slice(i, i + 250);
-      memberBatches.push(
-        supabase
-          .from('members')
-          .select('id, cpf, cargo_eclesiastico, categoria, situacao, status')
-          .in('cpf', slice)
-      );
-    }
-    const memberResults = await Promise.all(memberBatches);
-    const members = memberResults.flatMap(r => r.data || []);
+    const members: any[] = [];
 
     const plenariaCheckinsDia = checkins.filter(c => {
       if (c.tipo_checkin !== 'plenaria') return false;
