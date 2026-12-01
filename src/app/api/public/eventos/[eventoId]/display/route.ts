@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase-server';
 import { calcularQuorumMinisterialUnificado } from '@/lib/ago-quorum-unificado';
 
+const displayCache = new Map<string, { expiresAt: number; payload: unknown }>();
+const CACHE_TTL_MS = 12_000;
+
 async function fetchAllRows<T>(
   buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
 ): Promise<T[]> {
@@ -30,6 +33,15 @@ export async function GET(
     return NextResponse.json({ error: 'Evento inválido.' }, { status: 400 });
   }
 
+  const cached = displayCache.get(eventoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return NextResponse.json(cached.payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=12, stale-while-revalidate=24',
+      },
+    });
+  }
+
   const supabase = createServerClient();
 
   try {
@@ -43,7 +55,7 @@ export async function GET(
       return NextResponse.json({ error: 'Evento não encontrado.' }, { status: 404 });
     }
 
-    const [inscricoes, checkins, members] = await Promise.all([
+    const [inscricoes, checkins] = await Promise.all([
       fetchAllRows<any>((from, to) =>
         supabase
           .from('evento_inscricoes')
@@ -56,15 +68,31 @@ export async function GET(
           .from('evento_checkins')
           .select('id, inscricao_id, tipo_checkin, data_plenaria, created_at')
           .eq('evento_id', eventoId)
-          .range(from, to)
-      ),
-      fetchAllRows<any>((from, to) =>
-        supabase
-          .from('members')
-          .select('id, cpf, cargo_eclesiastico, categoria, situacao, status')
+          .eq('tipo_checkin', 'plenaria')
           .range(from, to)
       ),
     ]);
+
+    // Buscar apenas os members correspondentes aos CPFs inscritos (evita baixar toda a tabela members)
+    const cpfsUnicos = Array.from(
+      new Set(
+        inscricoes
+          .map(i => String(i.cpf || '').replace(/\D/g, ''))
+          .filter(c => c.length >= 11)
+      )
+    );
+    const memberBatches: PromiseLike<{ data: any[] | null; error: unknown }>[] = [];
+    for (let i = 0; i < cpfsUnicos.length; i += 250) {
+      const slice = cpfsUnicos.slice(i, i + 250);
+      memberBatches.push(
+        supabase
+          .from('members')
+          .select('id, cpf, cargo_eclesiastico, categoria, situacao, status')
+          .in('cpf', slice)
+      );
+    }
+    const memberResults = await Promise.all(memberBatches);
+    const members = memberResults.flatMap(r => r.data || []);
 
     const quorumCalculado = calcularQuorumMinisterialUnificado({
       inscricoes,
@@ -116,37 +144,41 @@ export async function GET(
     const getPresentesSessao = (cat: typeof sub) =>
       ultimaData ? (cat.presentes_por_plenaria[ultimaData] ?? cat.presentes) : cat.presentes;
 
-    return NextResponse.json(
-      {
-        evento,
-        quorum_ministerial: {
-          destaques: {
-            sessao_vigente: sessaoVigente,
-            ministros_elegiveis: ministrosTotal,
-            ministros_presentes_vigente: ministrosPresentes,
-            ministros_ausentes_vigente: Math.max(0, ministrosTotal - ministrosPresentes),
-            percentual_presenca_vigente: ministrosPct,
-            pastores_presidentes_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_presidentes),
-            pastores_auxiliares_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_auxiliares),
-            pastores_jubilados_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_jubilados),
-          },
-        },
-        metricas_gerais_publicos: {
-          ministros: {
-            inscritos_efetivados: ministrosTotal,
-            checkins_plenaria: ministrosPresentes,
-            percentual: ministrosPct,
-          },
-          aemadepa,
-          juventude,
+    const payload = {
+      evento,
+      quorum_ministerial: {
+        destaques: {
+          sessao_vigente: sessaoVigente,
+          ministros_elegiveis: ministrosTotal,
+          ministros_presentes_vigente: ministrosPresentes,
+          ministros_ausentes_vigente: Math.max(0, ministrosTotal - ministrosPresentes),
+          percentual_presenca_vigente: ministrosPct,
+          pastores_presidentes_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_presidentes),
+          pastores_auxiliares_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_auxiliares),
+          pastores_jubilados_presentes: getPresentesSessao(quorumCalculado.destaques.pastores_jubilados),
         },
       },
-      {
-        headers: {
-          'Cache-Control': 'public, s-maxage=10, stale-while-revalidate=20',
+      metricas_gerais_publicos: {
+        ministros: {
+          inscritos_efetivados: ministrosTotal,
+          checkins_plenaria: ministrosPresentes,
+          percentual: ministrosPct,
         },
-      }
-    );
+        aemadepa,
+        juventude,
+      },
+    };
+
+    displayCache.set(eventoId, {
+      expiresAt: Date.now() + CACHE_TTL_MS,
+      payload,
+    });
+
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=12, stale-while-revalidate=24',
+      },
+    });
   } catch (err) {
     console.error('[PUBLIC DISPLAY API ERRO]', err);
     return NextResponse.json(

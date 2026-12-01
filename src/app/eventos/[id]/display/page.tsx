@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { Users, BarChart3, RefreshCw } from 'lucide-react';
 
@@ -62,6 +62,7 @@ export default function DisplayPage() {
   const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
   const [agora, setAgora] = useState(new Date());
   const [ultimaAtu, setUltimaAtu] = useState<Date | null>(null);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     if (!id || typeof window === 'undefined') return;
@@ -84,9 +85,10 @@ export default function DisplayPage() {
   }, []);
 
   const fetchTudo = useCallback(async () => {
-    if (!id) return;
+    if (!id || inFlightRef.current) return;
+    inFlightRef.current = true;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    const timeoutId = setTimeout(() => controller.abort('Timeout de conexão'), 25000);
     try {
       const res = await fetch(`/api/public/eventos/${id}/display`, {
         cache: 'no-store',
@@ -100,10 +102,11 @@ export default function DisplayPage() {
       setErroCarregamento(null);
       setUltimaAtu(new Date());
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Falha de conexão';
+      const msg = err instanceof Error ? err.message : String(err || 'Falha de conexão');
       setErroCarregamento(msg);
     } finally {
       clearTimeout(timeoutId);
+      inFlightRef.current = false;
       setLoading(false);
     }
   }, [id]);
