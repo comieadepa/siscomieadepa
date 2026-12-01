@@ -87,12 +87,16 @@ export async function POST(
   const equipeIdFromBody = typeof body.equipe_id === 'string' ? body.equipe_id.trim() : null;
   const targetEquipeId = equipeIdFromGuard || equipeIdFromHeader || equipeIdFromBody;
 
+  const eventoDoGuard = guard.ctx.evento as unknown as Partial<EventoRow> | undefined;
+
   const [eventoRes, opRowRes, byTokenRes] = await Promise.all([
-    supabase
-      .from('eventos')
-      .select('id,status,checkin_ativo,valor_inscricao')
-      .eq('id', eventoId)
-      .single(),
+    eventoDoGuard && eventoDoGuard.checkin_ativo !== undefined && eventoDoGuard.valor_inscricao !== undefined
+      ? Promise.resolve({ data: eventoDoGuard, error: null })
+      : supabase
+          .from('eventos')
+          .select('id,status,checkin_ativo,valor_inscricao')
+          .eq('id', eventoId)
+          .single(),
     targetEquipeId
       ? supabase
           .from('evento_equipe')

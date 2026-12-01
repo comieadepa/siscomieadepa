@@ -120,16 +120,16 @@ export async function GET(
     const memberResults = await Promise.all(memberBatches);
     const members = memberResults.flatMap(r => r.data || []);
 
-    const quorumCalculado = calcularQuorumMinisterialUnificado({
-      inscricoes,
-      checkins,
-      members,
-    });
-
     const plenariaCheckinsDia = checkins.filter(c => {
       if (c.tipo_checkin !== 'plenaria') return false;
       const dia = c.data_plenaria || (c.created_at ? formatterBelemDate.format(new Date(c.created_at)) : null);
       return dia === dataSelecionada;
+    });
+
+    const quorumCalculado = calcularQuorumMinisterialUnificado({
+      inscricoes,
+      checkins: plenariaCheckinsDia,
+      members,
     });
     const plenariaInscricaoIdsDia = new Set(plenariaCheckinsDia.map(c => c.inscricao_id).filter(Boolean));
     const efetivadas = inscricoes.filter(i =>

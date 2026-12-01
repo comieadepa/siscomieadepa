@@ -128,6 +128,9 @@ type EstadoScan =
   | 'duplicate_rapida'
   | 'sem_saldo'
   | 'already_plenaria'
+  | 'network_error'
+  | 'pending_confirm'
+  | 'error'
   | 'error';
 
 interface ResultadoScan {
@@ -1138,7 +1141,7 @@ export default function CheckinMobilePage() {
         headers['x-evento-equipe-id'] = sessAtual.equipeId;
       }
 
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       let res: Response;
       const tReqInicio = typeof performance !== 'undefined' ? performance.now() : Date.now();
       try {
@@ -1286,11 +1289,11 @@ export default function CheckinMobilePage() {
     } catch (err: any) {
       const isTimeout = err?.name === 'AbortError';
       setResultado({
-        estado: 'invalid',
+        estado: 'network_error',
         message: isTimeout ? 'Tempo limite esgotado ao consultar.' : 'Erro de conexão ao consultar inscrição.',
         bloqueadoMotivo: isTimeout
           ? 'O servidor demorou para responder. Verifique o sinal da internet e tente novamente.'
-          : 'Falha de comunicação com o servidor de check-in.',
+          : 'Falha temporária de comunicação com o servidor de check-in.',
       });
       emitirSom('erro');
       vibrar('erro');
@@ -1374,7 +1377,7 @@ export default function CheckinMobilePage() {
           : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
+      const timeoutId = setTimeout(() => controller.abort(), 18000);
       let res: Response;
       try {
         res = await fetch(`/api/eventos/${id}/checkin/registrar`, {
@@ -1398,12 +1401,15 @@ export default function CheckinMobilePage() {
       setPendingConfirm(null);
 
       if (!res.ok) {
+        const isServerOrGatewayError = res.status >= 500 || res.status === 429;
         setResultado({
-          estado: 'error',
+          estado: isServerOrGatewayError ? 'network_error' : 'error',
           inscricao,
           nomeSup,
           nomeCampo,
-          bloqueadoMotivo: json?.error || json?.message || 'Erro ao registrar check-in no sistema.',
+          bloqueadoMotivo: isServerOrGatewayError
+            ? 'O servidor demorou para responder ou está sobrecarregado. Tente novamente.'
+            : (json?.error || json?.message || 'Erro ao registrar check-in no sistema.'),
         });
         emitirSom('erro');
         vibrar('erro');
@@ -1473,11 +1479,40 @@ export default function CheckinMobilePage() {
       }, 1800);
 
     } catch {
+      // Resposta incerta (timeout/rede): consulta o estado real antes de concluir falha
+      try {
+        const checkParams = new URLSearchParams({ token: qrToken, modo: modoCheckin });
+        if (equipeSessao?.equipeId) checkParams.set('equipe_id', equipeSessao.equipeId);
+        const checkRes = await fetch(`/api/eventos/${id}/checkin/lookup?${checkParams.toString()}`, {
+          headers: equipeSessao?.equipeId ? { 'x-evento-equipe-id': equipeSessao.equipeId } : undefined,
+        });
+        if (checkRes.ok) {
+          const checkJson = await checkRes.json().catch(() => ({}));
+          if (checkJson?.status === 'already' || checkJson?.status === 'already_plenaria') {
+            setPendingConfirm(null);
+            setResultado({
+              estado: checkJson.status,
+              inscricao,
+              nomeSup,
+              nomeCampo,
+              dataPlenaria: checkJson?.data_plenaria,
+              bloqueadoMotivo: 'Confirmação já registrada no servidor.',
+            });
+            emitirSom('sucesso');
+            vibrar('sucesso');
+            return;
+          }
+        }
+      } catch { /* fallback para falha de comunicação */ }
+
       setPendingConfirm(null);
       setResultado({
-        estado: 'invalid',
+        estado: 'network_error',
+        inscricao,
+        nomeSup,
+        nomeCampo,
         message: 'Erro de conexão ao confirmar check-in.',
-        bloqueadoMotivo: 'Falha de comunicação com o servidor ao confirmar.',
+        bloqueadoMotivo: 'O servidor demorou para responder. Verifique o sinal da internet e tente novamente.',
       });
       emitirSom('erro');
       vibrar('erro');
@@ -1935,31 +1970,54 @@ export default function CheckinMobilePage() {
     if (!resultado || resultado.estado === 'success' || resultado.estado === 'idle' || resultado.estado === 'processing') return null;
     const { estado, inscricao: ins, bloqueadoMotivo } = resultado;
 
+    const isNetworkOrPending = estado === 'network_error' || estado === 'pending_confirm' || estado === 'error';
+    const isAlready = estado === 'already' || estado === 'already_plenaria';
+
     const labelBadge =
-      estado === 'pagamento_pendente'
-        ? 'PAGAMENTO PENDENTE'
-        : estado === 'already'
-          ? 'CHECK-IN JÁ REALIZADO'
-          : estado === 'already_plenaria'
-            ? 'PRESENÇA JÁ REGISTRADA'
-            : estado === 'sem_saldo' || estado === 'sem_alimentacao'
-              ? 'SEM REFEIÇÕES DISPONÍVEIS'
-              : estado === 'wrong_event'
-                ? 'OUTRO EVENTO'
-                : estado === 'error'
-                  ? 'ERRO INTERNO'
-                  : 'QR CODE INVÁLIDO';
+      estado === 'network_error'
+        ? 'FALHA DE COMUNICAÇÃO'
+        : estado === 'pending_confirm'
+          ? 'PENDENTE DE CONFIRMAÇÃO'
+          : estado === 'pagamento_pendente'
+            ? 'PAGAMENTO PENDENTE'
+            : estado === 'already'
+              ? 'CHECK-IN JÁ REALIZADO'
+              : estado === 'already_plenaria'
+                ? 'PRESENÇA JÁ REGISTRADA'
+                : estado === 'sem_saldo' || estado === 'sem_alimentacao'
+                  ? 'SEM REFEIÇÕES DISPONÍVEIS'
+                  : estado === 'wrong_event'
+                    ? 'OUTRO EVENTO'
+                    : estado === 'error'
+                      ? 'ERRO TEMPORÁRIO'
+                      : 'QR CODE INVÁLIDO';
+
+    const tituloTela = isNetworkOrPending
+      ? (estado === 'pending_confirm' ? 'Processamento pendente' : 'Falha temporária de comunicação')
+      : isAlready
+        ? (estado === 'already_plenaria' ? 'Presença já registrada' : 'Check-in já realizado')
+        : 'Credenciamento bloqueado';
+
+    const subtituloTela = isNetworkOrPending
+      ? 'Não foi possível confirmar com o servidor. Verifique a conexão e tente novamente.'
+      : isAlready
+        ? 'Este participante já possui registro confirmado.'
+        : 'Esta inscrição não está habilitada para check-in.';
 
     return (
       <div className="fixed inset-0 z-50 flex flex-col bg-[#08101E] overflow-y-auto overflow-x-hidden p-3 sm:p-6 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pl-[calc(0.75rem+env(safe-area-inset-left,0px))] pr-[calc(0.75rem+env(safe-area-inset-right,0px))] animate-in zoom-in-95 duration-200">
         <div className="w-full max-w-md mx-auto my-auto flex flex-col items-center text-center">
-          {/* Círculo Vermelho de Bloqueio */}
-          <div className="w-20 h-20 rounded-full bg-red-500/20 border-2 border-red-500 text-red-500 flex items-center justify-center shadow-[0_0_35px_rgba(239,68,68,0.35)] mb-4">
-            <XCircle className="w-10 h-10" />
+          {/* Círculo de Status (Âmbar para rede/já registrado, Vermelho para bloqueio real) */}
+          <div className={`w-20 h-20 rounded-full flex items-center justify-center mb-4 border-2 ${
+            isNetworkOrPending || isAlready
+              ? 'bg-amber-500/20 border-amber-500 text-amber-400 shadow-[0_0_35px_rgba(245,158,11,0.35)]'
+              : 'bg-red-500/20 border-red-500 text-red-500 shadow-[0_0_35px_rgba(239,68,68,0.35)]'
+          }`}>
+            {isNetworkOrPending || isAlready ? <AlertTriangle className="w-10 h-10" /> : <XCircle className="w-10 h-10" />}
           </div>
 
-          <h2 className="text-xl font-bold text-white tracking-wide">Credenciamento bloqueado</h2>
-          <p className="text-xs text-slate-400 mt-1">Esta inscrição não está habilitada para check-in.</p>
+          <h2 className="text-xl font-bold text-white tracking-wide">{tituloTela}</h2>
+          <p className="text-xs text-slate-400 mt-1">{subtituloTela}</p>
 
           {/* Mini Card do Participante */}
           {ins && (
