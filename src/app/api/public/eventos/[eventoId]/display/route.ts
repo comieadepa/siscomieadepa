@@ -83,7 +83,7 @@ export async function GET(
       fetchAllRows<any>((from, to) =>
         supabase
           .from('members')
-          .select('*')
+          .select('id, cpf, cargo_eclesiastico, categoria, situacao, status')
           .range(from, to)
       ),
     ]);
