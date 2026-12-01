@@ -106,9 +106,9 @@ export async function GET(
     ]);
 
     const ativosCadastrais = {
-      ministros: minAtivosRes.count ?? 0,
-      aemadepa: aemAtivosRes.count ?? 0,
-      umadespa: umaAtivosRes.count ?? 0,
+      ministros: minAtivosRes.error ? null : (minAtivosRes.count ?? null),
+      aemadepa: aemAtivosRes.error ? null : (aemAtivosRes.count ?? null),
+      umadespa: umaAtivosRes.error ? null : (umaAtivosRes.count ?? null),
     };
 
     const members: any[] = [];
