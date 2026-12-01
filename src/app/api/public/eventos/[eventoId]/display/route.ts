@@ -57,13 +57,13 @@ export async function GET(
   const hojeBelem = formatterBelemDate.format(new Date());
   const dataParam = request.nextUrl.searchParams.get('data')?.trim();
   const dataSelecionada = dataParam && /^\d{4}-\d{2}-\d{2}$/.test(dataParam) ? dataParam : hojeBelem;
-  const cacheKey = `${eventoId}:${dataSelecionada}`;
+  const cacheKey = `v2:${eventoId}:${dataSelecionada}`;
 
   const cached = displayCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return NextResponse.json(cached.payload, {
       headers: {
-        'Cache-Control': 'public, s-maxage=12, stale-while-revalidate=24',
+        'Cache-Control': 'public, s-maxage=10, must-revalidate',
       },
     });
   }
@@ -205,7 +205,7 @@ export async function GET(
 
     return NextResponse.json(payload, {
       headers: {
-        'Cache-Control': 'public, s-maxage=12, stale-while-revalidate=24',
+        'Cache-Control': 'public, s-maxage=10, must-revalidate',
       },
     });
   } catch (err) {
