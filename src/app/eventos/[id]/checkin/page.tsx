@@ -127,7 +127,8 @@ type EstadoScan =
   | 'pagamento_pendente'
   | 'duplicate_rapida'
   | 'sem_saldo'
-  | 'already_plenaria';
+  | 'already_plenaria'
+  | 'error';
 
 interface ResultadoScan {
   estado: EstadoScan;
@@ -1367,6 +1368,11 @@ export default function CheckinMobilePage() {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (equipeSessao?.equipeId) headers['x-evento-equipe-id'] = equipeSessao.equipeId;
 
+      const opIdempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10000);
       let res: Response;
@@ -1377,6 +1383,7 @@ export default function CheckinMobilePage() {
           signal: controller.signal,
           body: JSON.stringify({
             qr: qrToken,
+            idempotency_key: opIdempotencyKey,
             equipe_id: equipeSessao?.equipeId,
             tipo_checkin: modoCheckin,
             data_plenaria: contexto.data_plenaria,
@@ -1392,7 +1399,7 @@ export default function CheckinMobilePage() {
 
       if (!res.ok) {
         setResultado({
-          estado: 'invalid',
+          estado: 'error',
           inscricao,
           nomeSup,
           nomeCampo,
@@ -1934,12 +1941,14 @@ export default function CheckinMobilePage() {
         : estado === 'already'
           ? 'CHECK-IN JÁ REALIZADO'
           : estado === 'already_plenaria'
-            ? 'PRESENÇA JÁ REGISTRADA HOJE'
+            ? 'PRESENÇA JÁ REGISTRADA'
             : estado === 'sem_saldo' || estado === 'sem_alimentacao'
               ? 'SEM REFEIÇÕES DISPONÍVEIS'
               : estado === 'wrong_event'
                 ? 'OUTRO EVENTO'
-                : 'QR CODE INVÁLIDO';
+                : estado === 'error'
+                  ? 'ERRO INTERNO'
+                  : 'QR CODE INVÁLIDO';
 
     return (
       <div className="fixed inset-0 z-50 flex flex-col bg-[#08101E] overflow-y-auto overflow-x-hidden p-3 sm:p-6 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pl-[calc(0.75rem+env(safe-area-inset-left,0px))] pr-[calc(0.75rem+env(safe-area-inset-right,0px))] animate-in zoom-in-95 duration-200">

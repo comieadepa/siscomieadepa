@@ -346,14 +346,19 @@ export async function POST(
 
   // ── MODO PLENARIA ────────────────────────────────────────
   if (tipoCheckin === 'plenaria') {
-    const { data: jaPresente } = await supabase
+    let qJaPresente = supabase
       .from('evento_checkins')
       .select('id')
       .eq('inscricao_id', ins.id)
       .eq('tipo_checkin', 'plenaria')
-      .eq('data_plenaria', dataPlenaria)
-      .eq('sessao', sessaoPlenaria)
-      .maybeSingle();
+      .eq('data_plenaria', dataPlenaria);
+
+    qJaPresente = sessaoPlenaria ? qJaPresente.eq('sessao', sessaoPlenaria) : qJaPresente.is('sessao', null);
+    const { data: jaPresente, error: jaPresenteErr } = await qJaPresente.maybeSingle();
+
+    if (jaPresenteErr) {
+      return NextResponse.json({ error: 'Erro ao verificar presenca.' }, { status: 500 });
+    }
 
     if (jaPresente) {
       return NextResponse.json({ status: 'already_plenaria', inscricao: ins, data_plenaria: dataPlenaria }, { status: 200 });
@@ -369,7 +374,26 @@ export async function POST(
       checkin_user: checkinUser,
       local_id: resolvedLocalId,
     }]);
-    if (insErr) return NextResponse.json({ error: 'Erro ao registrar presenca.' }, { status: 500 });
+
+    if (insErr) {
+      if (insErr.code === '23505') {
+        let qConfirm = supabase
+          .from('evento_checkins')
+          .select('id')
+          .eq('evento_id', eventoId)
+          .eq('inscricao_id', ins.id)
+          .eq('tipo_checkin', 'plenaria')
+          .eq('data_plenaria', dataPlenaria);
+
+        qConfirm = sessaoPlenaria ? qConfirm.eq('sessao', sessaoPlenaria) : qConfirm.is('sessao', null);
+        const { data: confirmada } = await qConfirm.maybeSingle();
+
+        if (confirmada) {
+          return NextResponse.json({ status: 'already_plenaria', inscricao: ins, data_plenaria: dataPlenaria }, { status: 200 });
+        }
+      }
+      return NextResponse.json({ error: 'Erro ao registrar presenca.' }, { status: 500 });
+    }
     return NextResponse.json({ status: 'success', inscricao: ins, data_plenaria: dataPlenaria });
   }
 
@@ -379,8 +403,10 @@ export async function POST(
       return NextResponse.json({ status: 'sem_alimentacao', inscricao: ins }, { status: 200 });
     }
 
-    // Geração de chave de idempotência segura para a leitura
-    const idempotencyKey = body.qr ? String(body.qr).trim() : null;
+    // Geração de chave de idempotência por operação (nunca usar o QR permanente da credencial)
+    const bodyIdemp = (body as { idempotency_key?: unknown }).idempotency_key;
+    const rawIdempotency = typeof bodyIdemp === 'string' ? bodyIdemp.trim() : '';
+    const idempotencyKey = rawIdempotency && rawIdempotency !== qrToken ? rawIdempotency : crypto.randomUUID();
 
     // Execução EXCLUSIVA via RPC Transacional Atômica no PostgreSQL
     const { data: rpcRes, error: rpcErr } = await supabase.rpc('registrar_consumo_refeicao_atomico', {
