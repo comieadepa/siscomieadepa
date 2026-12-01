@@ -204,9 +204,19 @@ export default function DisplayPage() {
               <span className="text-xs font-bold uppercase tracking-widest bg-white/15 px-3 py-0.5 rounded-full">
                 {evento?.departamento || 'AGO'}
               </span>
-              <span className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                AO VIVO
+              <span
+                className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                  !erroCarregamento && ultimaAtu
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-red-500/20 text-red-300'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    !erroCarregamento && ultimaAtu ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+                  }`}
+                />
+                {!erroCarregamento && ultimaAtu ? 'AO VIVO' : 'DESCONECTADO'}
               </span>
               <span className="text-xs font-bold uppercase tracking-widest text-white/70 bg-white/10 px-2.5 py-0.5 rounded-full">
                 {tela === 'quorum' ? 'TELA 1 · QUÓRUM MINISTERIAL' : 'TELA 2 · MÉTRICAS GERAIS'}
