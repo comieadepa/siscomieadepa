@@ -45,6 +45,7 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ eventoId: string }> }
 ) {
+  const tStart = Date.now();
   const { eventoId } = await params;
   const { searchParams } = new URL(request.url);
   const qrToken  = (searchParams.get('token') || searchParams.get('qr') || '').trim();
@@ -335,38 +336,31 @@ export async function GET(
       : Promise.resolve({ data: null, error: null });
 
   if (modo === 'plenaria') {
-    // Dispara checagens de plenária e enrich do membro simultaneamente no mesmo round-trip
-    const [presHojeRes, ultimoRegistroRes, memberRes] = await Promise.all([
+    // Dispara 1 única checagem de plenária e enrich do membro simultaneamente no mesmo round-trip
+    const [plenCheckinsRes, memberRes] = await Promise.all([
       supabase
         .from('evento_checkins')
-        .select('id,created_at,checkin_user')
+        .select('id,created_at,checkin_user,data_plenaria,sessao')
         .eq('inscricao_id', ins.id)
         .eq('tipo_checkin', 'plenaria')
-        .eq('data_plenaria', dataPlen)
-        .eq('sessao', sessao)
-        .maybeSingle(),
-      supabase
-        .from('evento_checkins')
-        .select('id,created_at,data_plenaria')
-        .eq('inscricao_id', ins.id)
-        .eq('tipo_checkin', 'plenaria')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .order('created_at', { ascending: false }),
       memberPromise as Promise<{ data: any; error: any }>
     ]);
 
-    const presHoje = presHojeRes.data;
+    const plenCheckins = (plenCheckinsRes.data as any[] | null) ?? [];
+    const presHoje = plenCheckins.find(
+      c => c.data_plenaria === dataPlen && (sessao ? c.sessao === sessao : c.sessao == null)
+    );
     if (presHoje) {
       plenaria_hoje = true;
-      plenaria_hoje_at = (presHoje as any).created_at ?? null;
-      plenaria_hoje_operador = (presHoje as any).checkin_user ?? null;
+      plenaria_hoje_at = presHoje.created_at ?? null;
+      plenaria_hoje_operador = presHoje.checkin_user ?? null;
     }
 
-    const ultimoRegistro = ultimoRegistroRes.data;
+    const ultimoRegistro = plenCheckins[0];
     if (ultimoRegistro && !plenaria_hoje) {
-      plenaria_ultimo_at = (ultimoRegistro as any).created_at ?? null;
-      plenaria_ultimo_data = (ultimoRegistro as any).data_plenaria ?? null;
+      plenaria_ultimo_at = ultimoRegistro.created_at ?? null;
+      plenaria_ultimo_data = ultimoRegistro.data_plenaria ?? null;
     }
 
     const memberData = memberRes.data;
@@ -393,6 +387,10 @@ export async function GET(
   };
 
   // ── Responde sem registrar nada ───────────────────────────
+  const tTotal = Date.now() - tStart;
+  if (tTotal > 1500) {
+    console.warn(`[CHECKIN LOOKUP SLOW] evento=${eventoId} modo=${modo} total_ms=${tTotal}`);
+  }
   return NextResponse.json({
     status: 'found',
     inscricao: insEnriquecida,
@@ -425,5 +423,7 @@ export async function GET(
       refeicoes_usadas: usadas,
       refeicoes_saldo: saldo,
     },
+  }, {
+    headers: { 'Server-Timing': `total;dur=${tTotal}` },
   });
 }

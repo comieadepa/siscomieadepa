@@ -1,5 +1,5 @@
 import type { User } from '@supabase/supabase-js';
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { logDB } from '@/lib/audit';
 import { normalizeRole } from '@/lib/auth/roles';
 import { createServerClient, createServerClientFromCookies } from '@/lib/supabase-server';
@@ -272,17 +272,20 @@ export async function requireEventoPermission(
   area: EventoArea,
 ): Promise<GuardAllowed | GuardDenied> {
   const supabaseAdmin = createServerClient();
-  const { data: evento } = await supabaseAdmin
-    .from('eventos')
-    .select('id,departamento,status')
-    .eq('id', eventoId)
-    .single();
+  const equipeId = await extractEquipeIdFromRequest(request);
+
+  const [{ data: evento }, user] = await Promise.all([
+    supabaseAdmin
+      .from('eventos')
+      .select('id,departamento,status,checkin_ativo,valor_inscricao')
+      .eq('id', eventoId)
+      .single(),
+    resolveAuthenticatedUser(request),
+  ]);
 
   if (!evento) {
     return { ok: false, response: NextResponse.json({ error: 'Evento não encontrado.' }, { status: 404 }) };
   }
-  const user = await resolveAuthenticatedUser(request);
-  const equipeId = await extractEquipeIdFromRequest(request);
 
   let resolved: { role: EventoRole; source: EventoGuardContext['source']; equipe?: EquipeRow } | null = null;
 
@@ -339,7 +342,7 @@ export async function requireEventoPermission(
     return { ok: false, response: deniedResponse(area, resolved.role, { equipeId, userEmail: user?.email, url: request.url, method: request.method, resolvedSource: resolved.source, rawSessao }) };
   }
 
-  await logGrantedAccess({ request, eventoId, area, role: resolved.role, user, equipeId });
+  after(() => logGrantedAccess({ request, eventoId, area, role: resolved.role, user, equipeId }).catch(() => {}));
 
   // Resolve objeto da equipe se disponível para o contexto operacional
   let equipeObj: EquipeRow | null = resolved.equipe ?? null;
