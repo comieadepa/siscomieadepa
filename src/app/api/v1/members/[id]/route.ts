@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/auth/require-auth'
 import { createServerClient } from '@/lib/supabase-server'
 import { logDB } from '@/lib/audit'
+import { preservarVinculoConsagracaoEmCustomFields } from '@/lib/consagracao-homologacao'
 
 const MEMBERS_ROLES = ['super', 'administrador', 'comissao'] as const
 const MEMBERS_READ_ROLES = ['super', 'administrador', 'comissao', 'cgadb'] as const
@@ -113,10 +114,10 @@ export async function PUT(
     if (!auth.ok) return auth.response
     const supabase = createServerClient()
 
-    // Verificar se membro existe
+    // Verificar se membro existe (inclui custom_fields para preservar vínculo de consagração)
     const { data: existing } = await supabase
       .from('members')
-      .select('id, name, matricula, cpf')
+      .select('id, name, matricula, cpf, unique_id, custom_fields')
       .eq('id', id)
       .single()
 
@@ -175,9 +176,9 @@ export async function PUT(
       email: typeof normalizedBody.email === 'string' ? normalizedBody.email.toLowerCase() : normalizedBody.email ?? null,
       phone: normalizedBody.phone ?? null,
       cpf: cpfFinalParaSalvar,
-      // Aba Dados
-      matricula: normalizedBody.matricula ?? null,
-      unique_id: normalizedBody.unique_id ?? null,
+      // Aba Dados (preserva matrícula e unique_id existentes se omitidos)
+      matricula: normalizedBody.matricula || existing.matricula || null,
+      unique_id: normalizedBody.unique_id || existing.unique_id || null,
       tipo_cadastro: normalizedBody.tipo_cadastro ?? null,
       data_nascimento: normalizedBody.data_nascimento ?? null,
       sexo: normalizedBody.sexo ?? null,
@@ -263,11 +264,14 @@ export async function PUT(
       qtd_filhos: typeof normalizedBody.qtd_filhos === 'number' ? normalizedBody.qtd_filhos : 0,
       // Aba Foto — só atualiza se o campo foi enviado explicitamente; caso contrário preserva o valor atual
       ...('foto_url' in normalizedBody ? { foto_url: normalizedBody.foto_url ?? null } : {}),
-      // Sistema
+      // Sistema (preserva vínculos de processos de consagração em custom_fields)
       member_since: normalizedBody.member_since ?? undefined,
       role: normalizedBody.role ?? null,
       status: normalizedBody.status ?? undefined,
-      custom_fields: normalizedBody.custom_fields ?? {},
+      custom_fields: preservarVinculoConsagracaoEmCustomFields(
+        existing.custom_fields as Record<string, any> | null,
+        normalizedBody.custom_fields as Record<string, any> | null
+      ),
       observacoes: normalizedBody.observacoes ?? null,
       updated_at: new Date().toISOString(),
     }
@@ -354,7 +358,17 @@ export async function PATCH(
     }
 
     const updates: Record<string, any> = {}
-    if ('custom_fields' in body) updates.custom_fields = body.custom_fields ?? {}
+    if ('custom_fields' in body) {
+      const { data: currentRow } = await supabase
+        .from('members')
+        .select('custom_fields')
+        .eq('id', id)
+        .maybeSingle()
+      updates.custom_fields = preservarVinculoConsagracaoEmCustomFields(
+        currentRow?.custom_fields as Record<string, any> | null,
+        (body.custom_fields ?? {}) as Record<string, any>
+      )
+    }
     if ('status' in body) updates.status = body.status ?? null
     if ('jubilado' in body) updates.jubilado = body.jubilado ?? false
     if ('observacoes' in body) updates.observacoes = body.observacoes ?? null

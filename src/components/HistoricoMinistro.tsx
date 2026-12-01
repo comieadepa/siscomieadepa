@@ -55,6 +55,9 @@ const TIPO_META: Record<string, TipoMeta> = {
   'Status alterado':               { label: 'Status alterado',              dot: 'bg-amber-500',   badge: 'bg-amber-100 text-amber-800' },
   'Dados atualizados':             { label: 'Dados atualizados',            dot: 'bg-purple-400',  badge: 'bg-purple-100 text-purple-800' },
   'Ordenação registrada':          { label: 'Ordenação registrada',         dot: 'bg-yellow-500',  badge: 'bg-yellow-100 text-yellow-900' },
+  'Consagração':                   { label: 'Consagração / Homologação',    dot: 'bg-yellow-500',  badge: 'bg-yellow-100 text-yellow-900' },
+  'Processo de Consagração':       { label: 'Processo de Consagração',      dot: 'bg-teal-500',    badge: 'bg-teal-100 text-teal-800' },
+  'Migração Legada':               { label: 'Regularização de Homologação', dot: 'bg-amber-500',   badge: 'bg-amber-100 text-amber-800' },
   'Ocorrência disciplinar':        { label: 'Ocorrência disciplinar',       dot: 'bg-red-500',     badge: 'bg-red-100 text-red-800' },
   Outro:                           { label: 'Outro',                        dot: 'bg-slate-400',   badge: 'bg-slate-100 text-slate-700' },
 };

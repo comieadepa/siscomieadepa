@@ -197,6 +197,8 @@ export default function ConsagracaoPage() {
   const [processModalOpen, setProcessModalOpen] = useState(false);
   const [modalPdfOpen, setModalPdfOpen] = useState(false);
   const [processRegistro, setProcessRegistro] = useState<any | null>(null);
+  const [processandoStatus, setProcessandoStatus] = useState(false);
+  const [processModalErro, setProcessModalErro] = useState('');
   const [consagracaoModuleReady, setConsagracaoModuleReady] = useState(true);
   const [candidatoDocumentos, setCandidatoDocumentos] = useState<any | null>(null);
   const [ministerDocsToShow, setMinisterDocsToShow] = useState<any | null>(null);
@@ -768,11 +770,12 @@ export default function ConsagracaoPage() {
             regiao: get(colRegiao).toUpperCase(),
             status_processo: (() => {
               const s = get(colStatus).toLowerCase();
-              if (s.includes('deferido') && !s.includes('in')) return 'deferir';
               if (s.includes('indeferido')) return 'indeferir';
-              if (s.includes('homolog')) return 'homologar';
+              // Importação CSV não pode homologar diretamente (evita homologados órfãos sem efetivação ministerial)
+              if (s.includes('homolog') || (s.includes('deferido') && !s.includes('in'))) return 'deferir';
               return 'em_processo';
             })(),
+            status_csv_era_homologado: get(colStatus).toLowerCase().includes('homolog'),
             data_processo: parseCsvDate(get(colDataProc)),
             data_registro: parseCsvDate(get(colDataReg)),
             endereco: get(colEndereco).toUpperCase(),
@@ -801,14 +804,16 @@ export default function ConsagracaoPage() {
     let importados = 0;
     const erros: string[] = [];
     for (const row of csvRows) {
-      const { campo, supervisao, categoria_registro, ...rest } = row;
+      const { campo, supervisao, status_csv_era_homologado, ...rest } = row;
+      void status_csv_era_homologado;
       // Resolve campo_id / supervisao_id por nome (best-effort)
       const campoFound = campos.find(c => c.nome.toUpperCase() === (campo || '').toUpperCase());
       const supFound = supervisoes.find(s => s.nome.toUpperCase() === (supervisao || '').toUpperCase());
       const payload: Record<string, any> = {
         ...rest,
-        // categoria_registro não é coluna do DB — mapeia para regiao (igual ao form)
-        regiao: rest.regiao || categoria_registro || null,
+        categoria_registro: rest.categoria_registro || null,
+        regiao: rest.regiao || null,
+        status_processo: rest.status_processo === 'homologar' ? 'deferir' : (rest.status_processo || 'em_processo'),
         campo_id: campoFound?.id || null,
         supervisao_id: supFound?.id || campoFound?.supervisao_id || null,
         tipo_registro: 'chegada',
@@ -1031,6 +1036,11 @@ export default function ConsagracaoPage() {
       return;
     }
 
+    if (formRegistro.status_processo === 'homologar') {
+      setStatusMensagem('A homologação não pode ser feita pela edição do cadastro. Salve como Em Processo ou Deferido e utilize Processar → Homologar.');
+      return;
+    }
+
     setFieldErrors({});
 
     const payload = {
@@ -1186,50 +1196,85 @@ export default function ConsagracaoPage() {
       return;
     }
 
-    if (!processRegistro) return;
+    if (!processRegistro || processandoStatus) return;
 
     if (status === 'homologar') {
       const confirmResult = window.confirm(
-        'Tem certeza que deseja homologar este processo? Após homologado, ele não poderá mais ser editado.'
+        'Tem certeza que deseja homologar este processo? Esta ação efetivará o cadastro ministerial oficial, gerará matrícula/histórico e encerrará o processo definitivamente.'
       );
       if (!confirmResult) return;
     }
 
-    const res = await authenticatedFetch('/api/v1/secretaria/consagracao', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: processRegistro.id,
-        status_processo: status,
-        updated_at: new Date().toISOString(),
-      }),
-    });
-    if (!res.ok) {
+    setProcessandoStatus(true);
+    setProcessModalErro('');
+
+    try {
+      const res = await authenticatedFetch('/api/v1/secretaria/consagracao', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: processRegistro.id,
+          status_processo: status,
+          updated_at: new Date().toISOString(),
+        }),
+      });
       const payload = await res.json().catch(() => null as any);
-      if (isConsagracaoTableMissing(payload?.error)) {
-        setConsagracaoModuleReady(false);
-        setStatusMensagem('Módulo Consagração indisponível: tabela public.consagracao_registros não encontrada. Aplique as migrations de Consagração no Supabase.');
+
+      if (!res.ok) {
+        if (isConsagracaoTableMissing(payload?.error)) {
+          setConsagracaoModuleReady(false);
+          setStatusMensagem('Módulo Consagração indisponível: tabela public.consagracao_registros não encontrada. Aplique as migrations de Consagração no Supabase.');
+          return;
+        }
+        const errMsg = payload?.error || `Erro ao atualizar status (HTTP ${res.status}).`;
+        setProcessModalErro(errMsg);
+        setStatusMensagem(`Erro ao atualizar status: ${errMsg}`);
         return;
       }
-      setStatusMensagem('Erro ao atualizar status.');
-      return;
-    }
-    setRegistros((prev) =>
-      prev.map((r) => (r.id === processRegistro.id ? { ...r, status_processo: status } : r))
-    );
 
-    const tipoProcesso = normalizeTipoRegistro(processRegistro.tipo_registro || '');
-    if (tipoProcesso === 'progressao' && processRegistro.member_id) {
-      await syncMemberProgressStatus(
-        processRegistro.member_id,
-        status,
-        processRegistro.cargo_pretendido || '',
-        processRegistro.cargo_ocupa || ''
+      const updatedRow = payload?.data || { ...processRegistro, status_processo: status };
+      setRegistros((prev) =>
+        prev.map((r) => (r.id === processRegistro.id ? { ...r, ...updatedRow } : r))
       );
-    }
 
-    setProcessModalOpen(false);
-    setProcessRegistro(null);
+      const tipoProcesso = normalizeTipoRegistro(processRegistro.tipo_registro || '');
+      const memberIdParaSync = updatedRow.member_id || processRegistro.member_id;
+      if (tipoProcesso === 'progressao' && memberIdParaSync && (status === 'em_processo' || status === 'indeferir')) {
+        await syncMemberProgressStatus(
+          memberIdParaSync,
+          status,
+          processRegistro.cargo_pretendido || '',
+          processRegistro.cargo_ocupa || ''
+        );
+      }
+
+      if (status === 'homologar') {
+        const hom = payload?.homologacao;
+        const warnings = Array.isArray(payload?.warnings) ? payload.warnings : [];
+        const acaoLabel = hom?.acao_membro === 'criado' ? 'criado' : 'atualizado';
+        const matLabel = hom?.matricula || updatedRow?.matricula || '—';
+        const avisoSuffix = warnings.length > 0 ? ` Avisos Drive: ${warnings.join(' | ')}` : '';
+        setStatusMensagem(
+          `Processo ${processRegistro.numero_processo || ''} homologado com sucesso! Ministro ${acaoLabel} no cadastro oficial (Matrícula: ${matLabel}).${avisoSuffix}`
+        );
+      } else if (status === 'deferir') {
+        setStatusMensagem(
+          `Processo ${processRegistro.numero_processo || ''} deferido (aprovação intermediária). Para efetivar em Dados de Ministros e encerrar, execute Homologar.`
+        );
+      } else {
+        setStatusMensagem(`Status do processo ${processRegistro.numero_processo || ''} atualizado para ${STATUS_LABELS[status] || status}.`);
+      }
+
+      setProcessModalOpen(false);
+      setProcessRegistro(null);
+      setProcessModalErro('');
+    } catch (err: any) {
+      const msg = err?.message || 'Erro de conexão ao atualizar status.';
+      setProcessModalErro(msg);
+      setStatusMensagem(`Erro ao atualizar status: ${msg}`);
+    } finally {
+      setProcessandoStatus(false);
+    }
   };
 
   if (loading || loadingData) return <LoadingTransition mensagem="Carregando Secretaria..." subtitulo="SISCOMIEADEPA" fullScreen={true} />;
@@ -1244,7 +1289,7 @@ export default function ConsagracaoPage() {
   const homologadosCount = registros.filter((r) => r.status_processo === 'homologar').length;
   const isProgressao = formRegistro.tipo_registro === 'progressao';
   const isFiliacao = formRegistro.tipo_registro === 'filiacao';
-  const statusIsError = /(erro|preencha|obrigat|nao foi possivel|não foi possível)/i.test(statusMensagem);
+  const statusIsError = /(erro|preencha|obrigat|nao foi possivel|não foi possível|não é permitido|não pode|divergência|conflito|bloquead)/i.test(statusMensagem);
 
   const registrosFiltrados = registros.filter(r => {
     if (filtroCategoria && r.categoria_registro !== filtroCategoria) return false;
@@ -1254,8 +1299,13 @@ export default function ConsagracaoPage() {
     if (filtroStatus && r.status_processo !== filtroStatus) return false;
     if (filtroBusca) {
       const q = filtroBusca.toLowerCase();
-      return [(r.nome || ''), (r.cpf || ''), (r.numero_processo || ''), (r.cargo_pretendido || '')]
-        .some(v => v.toLowerCase().includes(q));
+      const qDigits = filtroBusca.replace(/\D/g, '');
+      const cpfDigits = String(r.cpf || '').replace(/\D/g, '');
+      return (
+        [(r.nome || ''), (r.cpf || ''), (r.numero_processo || ''), (r.cargo_pretendido || '')]
+          .some(v => v.toLowerCase().includes(q)) ||
+        (qDigits.length >= 3 && cpfDigits.includes(qDigits))
+      );
     }
     return true;
   });
@@ -2595,14 +2645,16 @@ export default function ConsagracaoPage() {
                           <label className="block text-sm font-semibold text-gray-700 mb-1">Status do Processo</label>
                           <select
                             className="mt-1 w-full px-3 py-2 border-2 border-teal-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            value={formRegistro.status_processo}
+                            value={formRegistro.status_processo === 'homologar' ? 'deferir' : formRegistro.status_processo}
                             onChange={(e) => setFormRegistro({ ...formRegistro, status_processo: e.target.value })}
                           >
                             <option value="em_processo">Em Processo</option>
-                            <option value="deferir">Deferido</option>
+                            <option value="deferir">Deferido (Aprovação Intermediária)</option>
                             <option value="indeferir">Indeferido</option>
-                            <option value="homologar">Homologado</option>
                           </select>
+                          <p className="mt-1 text-[11px] text-gray-500">
+                            Para efetivar o cadastro ministerial e encerrar o processo, utilize <strong>Processar → Homologar</strong> na listagem.
+                          </p>
                         </div>
                       </div>
 
@@ -3050,6 +3102,7 @@ export default function ConsagracaoPage() {
                                 <button
                                   className="px-2 py-1 bg-emerald-50 text-emerald-700 rounded hover:bg-emerald-100 transition text-xs font-semibold"
                                   onClick={() => {
+                                    setProcessModalErro('');
                                     setProcessRegistro(reg);
                                     setProcessModalOpen(true);
                                   }}
@@ -3249,6 +3302,11 @@ export default function ConsagracaoPage() {
           {csvSucesso && <p className="text-green-700 text-sm bg-green-50 border border-green-200 rounded-lg px-4 py-3">{csvSucesso}</p>}
           {csvRows.length > 0 && (
             <div className="space-y-3">
+              {csvRows.some((r) => r.status_csv_era_homologado) && (
+                <div className="text-amber-800 text-xs bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
+                  ⚠️ Linhas marcadas como <strong>Homologado</strong> no CSV foram ajustadas automaticamente para <strong>Deferido</strong>. A homologação oficial deve ser feita após a importação via <strong>Processar → Homologar</strong> para efetivar o cadastro ministerial e gerar matrícula.
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <p className="text-sm font-semibold text-gray-700">{csvRows.length} registro(s) lidos — pré-visualização:</p>
                 <div className="flex gap-2">
@@ -3420,7 +3478,11 @@ export default function ConsagracaoPage() {
                           </span>
                         </td>
                         <td className="px-3 py-2.5">
-                          {c.existe_ministro_mesmo_cpf ? (
+                          {c.conflito_identidade ? (
+                            <span className="text-red-700 font-semibold block" title={c.conflito_identidade}>
+                              🚫 {c.conflito_identidade}
+                            </span>
+                          ) : c.existe_ministro_mesmo_cpf ? (
                             <span className="text-amber-700 font-semibold" title={`Matrícula: ${c.ministro_existente_info?.matricula}`}>
                               ⚠️ Sim (Registro: {c.ministro_existente_info?.matricula})
                             </span>
@@ -3429,7 +3491,13 @@ export default function ConsagracaoPage() {
                           )}
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className={`px-2 py-0.5 rounded font-bold ${c.existe_ministro_mesmo_cpf ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                          <span className={`px-2 py-0.5 rounded font-bold ${
+                            c.conflito_identidade
+                              ? 'bg-red-100 text-red-800'
+                              : c.existe_ministro_mesmo_cpf
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-blue-100 text-blue-800'
+                          }`}>
                             {c.status_previsto}
                           </span>
                         </td>
@@ -3496,19 +3564,33 @@ export default function ConsagracaoPage() {
         return (
           <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center justify-between mb-3">
                 <h3 className="text-lg font-semibold text-gray-800">Alterar Registro - Processos</h3>
                 <button
-                  className="text-gray-500 hover:text-gray-800"
-                  onClick={() => setProcessModalOpen(false)}
+                  className="text-gray-500 hover:text-gray-800 disabled:opacity-50"
+                  disabled={processandoStatus}
+                  onClick={() => {
+                    setProcessModalOpen(false);
+                    setProcessModalErro('');
+                  }}
                 >
                   X
                 </button>
               </div>
+              <p className="text-xs text-gray-600 mb-4 leading-relaxed">
+                <strong>Deferir</strong> registra aprovação intermediária (mantém o processo aberto).{' '}
+                <strong>Homologar</strong> efetiva o ministro em <em>Dados de Ministros</em>, gera matrícula/histórico e encerra o processo.
+              </p>
+              {processModalErro && (
+                <div className="mb-4 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                  {processModalErro}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 {showDeferir && (
                   <button
-                    className="px-4 py-3 bg-green-100 text-green-700 rounded-lg font-semibold hover:bg-green-200"
+                    className="px-4 py-3 bg-green-100 text-green-700 rounded-lg font-semibold hover:bg-green-200 disabled:opacity-50"
+                    disabled={processandoStatus}
                     onClick={() => handleUpdateStatus('deferir')}
                   >
                     Deferir
@@ -3516,7 +3598,8 @@ export default function ConsagracaoPage() {
                 )}
                 {showIndeferir && (
                   <button
-                    className="px-4 py-3 bg-red-100 text-red-700 rounded-lg font-semibold hover:bg-red-200"
+                    className="px-4 py-3 bg-red-100 text-red-700 rounded-lg font-semibold hover:bg-red-200 disabled:opacity-50"
+                    disabled={processandoStatus}
                     onClick={() => handleUpdateStatus('indeferir')}
                   >
                     Indeferir
@@ -3524,7 +3607,8 @@ export default function ConsagracaoPage() {
                 )}
                 {showEmProcesso && (
                   <button
-                    className="px-4 py-3 bg-blue-100 text-blue-700 rounded-lg font-semibold hover:bg-blue-200"
+                    className="px-4 py-3 bg-blue-100 text-blue-700 rounded-lg font-semibold hover:bg-blue-200 disabled:opacity-50"
+                    disabled={processandoStatus}
                     onClick={() => handleUpdateStatus('em_processo')}
                   >
                     Em Processo
@@ -3532,10 +3616,11 @@ export default function ConsagracaoPage() {
                 )}
                 {showHomologar && (
                   <button
-                    className="px-4 py-3 bg-emerald-100 text-emerald-700 rounded-lg font-semibold hover:bg-emerald-200"
+                    className="px-4 py-3 bg-emerald-100 text-emerald-700 rounded-lg font-semibold hover:bg-emerald-200 disabled:opacity-50"
+                    disabled={processandoStatus}
                     onClick={() => handleUpdateStatus('homologar')}
                   >
-                    Homologar
+                    {processandoStatus ? 'Homologando...' : 'Homologar'}
                   </button>
                 )}
               </div>

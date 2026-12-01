@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/auth/require-auth'
 import { createServerClient } from '@/lib/supabase-server'
 import { logDB } from '@/lib/audit'
+import { normalizarCpfDigitos } from '@/lib/consagracao-homologacao'
 
 const MEMBERS_ROLES = ['super', 'administrador', 'comissao'] as const
 
@@ -161,15 +162,18 @@ export async function POST(request: NextRequest) {
     // Normalizar CPF para 11 dígitos garantindo zeros à esquerda
     let cpfFinal: string | null = null;
     if (normalizedBody.cpf) {
-      const clean = String(normalizedBody.cpf).replace(/\D/g, '');
-      if (clean) {
-        cpfFinal = clean.length < 11 ? clean.padStart(11, '0') : clean.slice(0, 11);
+      cpfFinal = normalizarCpfDigitos(normalizedBody.cpf);
+      if (cpfFinal) {
+        const cleanSemZeros = cpfFinal.replace(/^0+/, '');
+        const orFilter = cleanSemZeros && cleanSemZeros !== cpfFinal
+          ? `cpf.eq.${cleanSemZeros},cpf.eq.${cpfFinal}`
+          : `cpf.eq.${cpfFinal}`;
 
         // Prevenir duplicatas no cadastro mesmo se a variação for apenas zeros à esquerda
         const { data: conflito } = await supabase
           .from('members')
           .select('id, name, matricula')
-          .or(`cpf.eq.${clean},cpf.eq.${cpfFinal}`)
+          .or(orFilter)
           .limit(1);
 
         if (conflito && conflito.length > 0) {
@@ -178,6 +182,23 @@ export async function POST(request: NextRequest) {
             { status: 400 }
           );
         }
+      }
+    }
+
+    // Geração atômica de matrícula: se vazia ou já ocupada, envia NULL para que o trigger
+    // BEFORE INSERT (trg_members_defaults_and_integrity) gere matrícula e registro_comieadepa atomicamente.
+    let matriculaParaInserir: string | null = normalizedBody.matricula
+      ? String(normalizedBody.matricula).trim() || null
+      : null;
+
+    if (matriculaParaInserir) {
+      const { data: matConflito } = await supabase
+        .from('members')
+        .select('id')
+        .eq('matricula', matriculaParaInserir)
+        .limit(1);
+      if (matConflito && matConflito.length > 0) {
+        matriculaParaInserir = null;
       }
     }
 
@@ -190,10 +211,11 @@ export async function POST(request: NextRequest) {
           email: typeof normalizedBody.email === 'string' ? normalizedBody.email.toLowerCase() : normalizedBody.email || null,
           phone: normalizedBody.phone || null,
           cpf: cpfFinal,
-          // Aba Dados
-          matricula: normalizedBody.matricula || null,
+          // Aba Dados (registro_comieadepa sincronizado atomicamente pelo trigger)
+          matricula: matriculaParaInserir,
+          registro_comieadepa: null,
           unique_id: normalizedBody.unique_id || null,
-          tipo_cadastro: normalizedBody.tipo_cadastro || 'ministro',
+          tipo_cadastro: normalizedBody.tipo_cadastro || 'MINISTRO',
           data_nascimento: normalizedBody.data_nascimento || null,
           sexo: normalizedBody.sexo || null,
           tipo_sanguineo: normalizedBody.tipo_sanguineo || null,
