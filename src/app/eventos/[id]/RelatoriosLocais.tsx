@@ -1,4 +1,6 @@
 'use client';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { matchCpf } from '@/lib/cpf';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
@@ -209,8 +211,108 @@ export function RelatorioPresencasPlenaria({
     baixarCSV(`relatorio_presencas_plenaria_${dStr}.csv`, colunas, linhas);
   };
 
-  const handlePrint = () => {
-    window.print();
+  const handlePrint = async () => {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const margin = 12;
+    const emissao = new Date().toLocaleString('pt-BR', { timeZone: 'America/Belem' });
+
+    const localLabel = filtroLocal === '__SEM_LOCAL__'
+      ? 'Sem local identificado'
+      : filtroLocal
+        ? (data?.filtros_disponiveis.locais.find(l => l.id === filtroLocal)?.nome || filtroLocal)
+        : 'Todas as plenárias';
+    const dataLabel = filtroData ? filtroData.split('-').reverse().join('/') : 'Todas as datas';
+    const sessaoLabel = filtroSessao || 'Todas as sessões';
+
+    const ordenados = [...registrosFiltrados].sort((a, b) =>
+      (a.nome_inscrito || '').localeCompare(b.nome_inscrito || '', 'pt-BR')
+    );
+    const unicosCount = new Set(ordenados.map(r => r.inscricao_id)).size;
+
+    // Cabeçalho institucional timbrado COMIEADEPA com logomarca oficial
+    doc.setFillColor(18, 59, 99);
+    doc.rect(0, 0, pageW, 24, 'F');
+    try {
+      const logoRes = await fetch('/logo-comieadepa.png');
+      if (logoRes.ok) {
+        const logoBlob = await logoRes.blob();
+        const logoBase64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result || ''));
+          reader.readAsDataURL(logoBlob);
+        });
+        if (logoBase64) doc.addImage(logoBase64, 'PNG', margin, 3, 18, 18);
+      }
+    } catch {
+      // fallback sem imagem caso indisponível
+    }
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text('COMIEADEPA — CONVENÇÃO INTERESTADUAL DE MINISTROS', pageW / 2, 9, { align: 'center' });
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.text('EVENTO OFICIAL COMIEADEPA', pageW / 2, 14.5, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('RELATÓRIO DE PRESENÇAS POR PLENÁRIA', pageW / 2, 20.5, { align: 'center' });
+
+    // Metadados dos filtros e totais
+    doc.setTextColor(30, 41, 59);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(`Plenária: ${localLabel}   |   Data: ${dataLabel}   |   Sessão: ${sessaoLabel}`, margin, 31);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Total de presenças: ${ordenados.length}   |   Participantes únicos: ${unicosCount}`, margin, 36);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Emitido em: ${emissao} (Belém/PA)`, pageW - margin, 36, { align: 'right' });
+
+    autoTable(doc, {
+      startY: 40,
+      margin: { left: margin, right: margin, bottom: 16 },
+      showHead: 'everyPage',
+      head: [['#', 'Participante', 'CPF', 'Supervisão', 'Campo', 'Horário']],
+      body: ordenados.map((r, idx) => [
+        String(idx + 1),
+        r.nome_inscrito || '-',
+        r.cpf || '-',
+        nomeSup(r.supervisao_id),
+        nomeCampo(r.campo_id),
+        r.horario_belem || '-',
+      ]),
+      styles: { fontSize: 7.5, cellPadding: 1.8, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [18, 59, 99], textColor: [255, 255, 255], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 56 },
+        2: { cellWidth: 26 },
+        3: { cellWidth: 34 },
+        4: { cellWidth: 38 },
+        5: { cellWidth: 22, halign: 'center' },
+      },
+      didDrawPage: () => {
+        const pageNum = (doc as any).internal.getCurrentPageInfo().pageNumber;
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`SISCOMIEADEPA · Documento Oficial`, margin, pageH - 7);
+        doc.text(`Página ${pageNum}`, pageW - margin, pageH - 7, { align: 'right' });
+      },
+    });
+
+    const totalPages = doc.getNumberOfPages();
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Página ${p} de ${totalPages}`, pageW - margin, pageH - 7, { align: 'right' });
+    }
+
+    const blob = doc.output('blob');
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
   };
 
   return (
