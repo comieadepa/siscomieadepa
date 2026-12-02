@@ -52,6 +52,7 @@ interface DisplayPayload {
     ministros: PublicoMetricas;
     aemadepa: PublicoMetricas;
     juventude: PublicoMetricas;
+    visitantes?: PublicoMetricas;
   };
   ativos_cadastrais?: {
     ministros: number;
@@ -195,23 +196,30 @@ export default function DisplayPage() {
     {
       titulo: 'MINISTROS',
       ativosTotal: ativos?.ministros,
-      ativosLabel: 'MINISTROS ATIVOS',
+      mostrarAtivos: true,
       dados: publicos?.ministros,
       badgeBg: 'bg-[#0046A8]',
     },
     {
-      titulo: 'AEMADEPA',
+      titulo: 'ESPOSAS',
       ativosTotal: ativos?.aemadepa,
-      ativosLabel: 'AEMADEPA ATIVOS',
+      mostrarAtivos: true,
       dados: publicos?.aemadepa,
       badgeBg: 'bg-[#5B21B6]',
     },
     {
-      titulo: 'JUVENTUDE COMIEADEPA',
+      titulo: 'JUVENTUDE',
       ativosTotal: ativos?.umadespa,
-      ativosLabel: 'UMADESPA ATIVOS',
+      mostrarAtivos: true,
       dados: publicos?.juventude,
-      badgeBg: 'bg-[#B45309]',
+      badgeBg: 'bg-[#C2410C]',
+    },
+    {
+      titulo: 'VISITANTES',
+      ativosTotal: null,
+      mostrarAtivos: false,
+      dados: publicos?.visitantes,
+      badgeBg: 'bg-[#176B59]',
     },
   ];
 
@@ -491,23 +499,25 @@ export default function DisplayPage() {
                   key={linha.titulo}
                   className="flex-1 min-h-0 bg-[#061D45]/95 border border-[#008CFF]/35 rounded-2xl overflow-hidden grid grid-cols-12 items-stretch"
                 >
-                  <div className={`col-span-4 ${linha.badgeBg} px-6 py-3 flex flex-col justify-center`}>
+                  <div className={`col-span-4 ${linha.badgeBg} px-6 py-2 flex flex-col justify-center`}>
                     <div className="flex items-center gap-3">
-                      <Users className="w-9 h-9 text-white shrink-0" />
-                      <span className="text-[clamp(22px,2.2vw,44px)] font-black uppercase tracking-tight leading-none text-white">
+                      <Users className="w-8 h-8 md:w-9 md:h-9 text-white shrink-0" />
+                      <span className="text-[clamp(22px,2.2vw,44px)] font-black uppercase tracking-tight leading-none text-white whitespace-nowrap">
                         {linha.titulo}
                       </span>
                     </div>
-                    <div className="mt-2 flex items-baseline gap-2.5 pl-12">
-                      <span
-                        className={`${robotoCondensed.className} text-[clamp(26px,2.8vw,56px)] font-black tabular-nums leading-none text-[#FFE17A]`}
-                      >
-                        {typeof linha.ativosTotal === 'number' ? fmtNum(linha.ativosTotal) : '—'}
-                      </span>
-                      <span className="text-[clamp(14px,1.55vw,32px)] font-extrabold uppercase tracking-wide text-white leading-none">
-                        {linha.ativosLabel}
-                      </span>
-                    </div>
+                    {linha.mostrarAtivos && (
+                      <div className="mt-1.5 flex items-baseline gap-2.5 pl-11">
+                        <span
+                          className={`${robotoCondensed.className} text-[clamp(24px,2.6vw,52px)] font-black tabular-nums leading-none text-[#FFE17A]`}
+                        >
+                          {typeof linha.ativosTotal === 'number' ? fmtNum(linha.ativosTotal) : '—'}
+                        </span>
+                        <span className="text-[clamp(14px,1.5vw,30px)] font-extrabold uppercase tracking-wide text-white leading-none">
+                          ATIVOS
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/15">

@@ -57,7 +57,7 @@ export async function GET(
   const hojeBelem = formatterBelemDate.format(new Date());
   const dataParam = request.nextUrl.searchParams.get('data')?.trim();
   const dataSelecionada = dataParam && /^\d{4}-\d{2}-\d{2}$/.test(dataParam) ? dataParam : hojeBelem;
-  const cacheKey = `v2:${eventoId}:${dataSelecionada}`;
+  const cacheKey = `v3:${eventoId}:${dataSelecionada}`;
 
   const cached = displayCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -146,8 +146,13 @@ export async function GET(
       return t.includes('ESPOSA') || t.includes('AEMADEPA');
     });
 
-    const juventude = calcPublico(i =>
-      String(i.tipo_inscricao || '').toUpperCase().includes('JUVENTUDE')
+    const juventude = calcPublico(i => {
+      const t = String(i.tipo_inscricao || '').toUpperCase();
+      return t.includes('JUVENTUDE') || t.includes('UMADESPA');
+    });
+
+    const visitantes = calcPublico(i =>
+      String(i.tipo_inscricao || '').toUpperCase().includes('VISITANTE')
     );
 
     const dataBr = dataSelecionada.split('-').reverse().join('/');
@@ -205,6 +210,7 @@ export async function GET(
         },
         aemadepa,
         juventude,
+        visitantes,
       },
       ativos_cadastrais: ativosCadastrais,
       ultimas_movimentacoes: ultimasMovimentacoes,
