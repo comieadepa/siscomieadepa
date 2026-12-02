@@ -166,10 +166,10 @@ export async function POST(request: NextRequest) {
     const expiresAt = new Date(Date.now() + CONFIRMATION_EXPIRATION_HOURS * 3600 * 1000).toISOString();
     const agora = new Date().toISOString();
 
-    // 5. Salva a conta como PENDENTE (email_confirmed = false)
+    // 5. Salva a conta como PENDENTE (email_confirmed = false) com INSERT protegido contra duplicidade
     const { error: accErr } = await supabase
       .from('ministro_portal_accounts')
-      .upsert({
+      .insert({
         ministro_id: ministro.id,
         senha_hash: senhaHash,
         email: rawEmail,
@@ -177,7 +177,14 @@ export async function POST(request: NextRequest) {
         confirmation_token: confirmationToken,
         confirmation_expires_at: expiresAt,
         updated_at: agora,
-      }, { onConflict: 'ministro_id' });
+      });
+
+    if (accErr?.code === '23505') {
+      return NextResponse.json(
+        { error: 'Este ministro já possui uma conta ativa. Use a recuperação de senha.' },
+        { status: 409 },
+      );
+    }
 
     if (accErr) {
       console.error('[first-access/register] Erro ao gravar conta pendente:', accErr.message);

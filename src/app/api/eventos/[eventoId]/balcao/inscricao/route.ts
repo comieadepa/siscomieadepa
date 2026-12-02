@@ -1201,14 +1201,29 @@ export async function POST(
       }
 
       const vOriginalAut = Math.round(Number(autRow.valor_original) * 100) / 100;
+      const vDescontoAut = Math.min(Math.round(Number(autRow.valor_desconto) * 100) / 100, vOriginalAut);
+      const vLiquidoEsperado = Math.max(0, Math.round((vOriginalAut - vDescontoAut) * 100) / 100);
       const vOriginalReq = Math.round(Number(vOriginal) * 100) / 100;
-      if (Math.abs(vOriginalAut - vOriginalReq) > 0.01) {
+      const vFinalReq = Math.round(Number(vFinal) * 100) / 100;
+
+      const originalConfere = Math.abs(vOriginalAut - vOriginalReq) <= 0.01;
+      const liquidoEnviadoComoOriginal =
+        Math.abs(vOriginalReq - vLiquidoEsperado) <= 0.01 &&
+        Math.abs(vFinalReq - vLiquidoEsperado) <= 0.01;
+
+      if (!originalConfere && !liquidoEnviadoComoOriginal) {
         return NextResponse.json({
           error: `Autorização inválida: o valor original da inscrição (R$ ${vOriginalReq.toFixed(2)}) difere do valor autorizado (R$ ${vOriginalAut.toFixed(2)}).`
         }, { status: 400 });
       }
 
-      vDesconto = Math.min(Number(autRow.valor_desconto), vOriginal);
+      vOriginal = vOriginalAut;
+      vDesconto = vDescontoAut;
+      vFinal = vLiquidoEsperado;
+      isGratuito = vFinal <= 0 || formaStr === 'isento';
+      isAsaas = formaStr === 'asaas' && !isGratuito;
+      isPresencial = !isAsaas && !isGratuito;
+      recalcularPagamento();
       autorizacaoDescontoObj = autRow;
 
       if (!ministroSnapshot) ministroSnapshot = {};
