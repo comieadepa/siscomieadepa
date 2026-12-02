@@ -1,6 +1,7 @@
 'use client';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { LOGO_COMIEADEPA_BASE64 } from '@/lib/logos-base64';
 import { matchCpf } from '@/lib/cpf';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
@@ -231,47 +232,63 @@ export function RelatorioPresencasPlenaria({
     );
     const unicosCount = new Set(ordenados.map(r => r.inscricao_id)).size;
 
-    // Cabeçalho institucional timbrado COMIEADEPA com logomarca oficial
-    doc.setFillColor(18, 59, 99);
-    doc.rect(0, 0, pageW, 24, 'F');
-    try {
-      const logoRes = await fetch('/logo-comieadepa.png');
-      if (logoRes.ok) {
-        const logoBlob = await logoRes.blob();
-        const logoBase64 = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(String(reader.result || ''));
-          reader.readAsDataURL(logoBlob);
-        });
-        if (logoBase64) doc.addImage(logoBase64, 'PNG', margin, 3, 18, 18);
+    // Cabeçalho institucional timbrado COMIEADEPA (padrão oficial)
+    if (LOGO_COMIEADEPA_BASE64) {
+      try {
+        doc.addImage(LOGO_COMIEADEPA_BASE64, 'PNG', 14, 10, 14, 16);
+      } catch {
+        // continua sem imagem se houver falha
       }
-    } catch {
-      // fallback sem imagem caso indisponível
     }
-    doc.setTextColor(255, 255, 255);
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
-    doc.text('COMIEADEPA — CONVENÇÃO INTERESTADUAL DE MINISTROS', pageW / 2, 9, { align: 'center' });
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'normal');
-    doc.text('EVENTO OFICIAL COMIEADEPA', pageW / 2, 14.5, { align: 'center' });
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.text('RELATÓRIO DE PRESENÇAS POR PLENÁRIA', pageW / 2, 20.5, { align: 'center' });
+    doc.setTextColor(18, 59, 99);
+    doc.text('COMIEADEPA', 105, 13, { align: 'center' });
 
-    // Metadados dos filtros e totais
-    doc.setTextColor(30, 41, 59);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.text(`Plenária: ${localLabel}   |   Data: ${dataLabel}   |   Sessão: ${sessaoLabel}`, margin, 31);
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Convenção Interestadual de Ministros e Igrejas Evangélicas Assembleia de Deus no Estado do Pará', 105, 17, { align: 'center' });
+    doc.text('Sede Administrativa: Rodovia Mário Covas, 2500 - Coqueiro, Belém - PA · CNPJ: 04.760.047/0001-04', 105, 20.5, { align: 'center' });
+
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.4);
+    doc.line(14, 28, 196, 28);
+
+    doc.setFillColor(241, 245, 249);
+    doc.rect(14, 30, 182, 13, 'F');
+
     doc.setFont('helvetica', 'bold');
-    doc.text(`Total de presenças: ${ordenados.length}   |   Participantes únicos: ${unicosCount}`, margin, 36);
+    doc.setFontSize(10.5);
+    doc.setTextColor(18, 59, 99);
+    doc.text('RELATÓRIO DE PRESENÇAS POR PLENÁRIA', 105, 35, { align: 'center' });
+
     doc.setFont('helvetica', 'normal');
-    doc.text(`Emitido em: ${emissao} (Belém/PA)`, pageW - margin, 36, { align: 'right' });
+    doc.setFontSize(7.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(`Plenária: ${localLabel}  |  Data: ${dataLabel}  |  Sessão: ${sessaoLabel}`, 105, 40, { align: 'center' });
+
+    // Metadados dos totais e emissão
+    doc.setTextColor(30, 41, 59);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(`Total de presenças: ${ordenados.length}   |   Participantes únicos: ${unicosCount}`, 14, 49);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Emitido em: ${emissao} (Belém/PA)`, 196, 49, { align: 'right' });
+
+    const formatHorario = (h: string | null | undefined) => {
+      if (!h) return '-';
+      if (filtroData) {
+        const m = h.match(/\d{2}:\d{2}:\d{2}/);
+        return m ? m[0] : h;
+      }
+      return h;
+    };
 
     autoTable(doc, {
-      startY: 40,
-      margin: { left: margin, right: margin, bottom: 16 },
+      startY: 53,
+      margin: { left: 14, right: 14, bottom: 16 },
       showHead: 'everyPage',
       head: [['#', 'Participante', 'CPF', 'Supervisão', 'Campo', 'Horário']],
       body: ordenados.map((r, idx) => [
@@ -280,7 +297,7 @@ export function RelatorioPresencasPlenaria({
         r.cpf || '-',
         nomeSup(r.supervisao_id),
         nomeCampo(r.campo_id),
-        r.horario_belem || '-',
+        formatHorario(r.horario_belem),
       ]),
       styles: { fontSize: 7.5, cellPadding: 1.8, textColor: [30, 41, 59] },
       headStyles: { fillColor: [18, 59, 99], textColor: [255, 255, 255], fontStyle: 'bold' },
