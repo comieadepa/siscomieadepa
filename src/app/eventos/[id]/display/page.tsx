@@ -226,11 +226,19 @@ export default function DisplayPage() {
   return (
     <div
       className={`${inter.className} relative w-screen h-[100dvh] overflow-hidden bg-[#03132E] text-[#F8FAFC] flex flex-col justify-between select-none`}
-      style={{
-        backgroundImage:
-          'radial-gradient(circle at 50% 18%, rgba(0, 140, 255, 0.25) 0%, rgba(6, 29, 69, 0.85) 45%, #03132E 100%)',
-      }}
     >
+      {/* Camada independente de Background */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          backgroundImage: "url('/img/bg_display.png')",
+          backgroundSize: 'cover',
+          backgroundPosition: 'center center',
+          backgroundRepeat: 'no-repeat',
+        }}
+      />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 bg-[#03132E]/65" />
       <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Roboto+Condensed:wght@700;900&family=Roboto+Mono:wght@700&display=swap');`}</style>
       {/* ── CABEÇALHO (104px em 1920x1080) ── */}
       <header className="shrink-0 h-[9.6dvh] min-h-[72px] bg-[#061D45]/90 border-b border-[#008CFF]/30 px-[2.3vw] flex items-center justify-between gap-4 z-10">
@@ -497,7 +505,7 @@ export default function DisplayPage() {
               return (
                 <div
                   key={linha.titulo}
-                  className="min-h-0 bg-[#061D45]/95 border border-[#008CFF]/35 rounded-2xl grid grid-cols-[33fr_25fr_25fr_17fr] items-stretch"
+                  className="min-h-0 bg-[#061D45]/75 backdrop-blur-[2px] border border-[#008CFF]/35 rounded-2xl grid grid-cols-[33fr_25fr_25fr_17fr] items-stretch"
                 >
                   <div className={`${linha.badgeBg} rounded-l-2xl px-[1.5vw] py-[0.8dvh] flex flex-col justify-center min-w-0`}>
                     <div className="flex items-center gap-3 min-w-0">
