@@ -173,7 +173,7 @@ export default function DisplayPage() {
   const dataRefBr = dataSelecionada.split('-').reverse().join('/');
 
   const pctPresenca = Math.min(100, Math.max(0, destaques?.percentual_presenca_vigente ?? 0));
-  const radius = 136;
+  const radius = 228;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (pctPresenca / 100) * circumference;
 
@@ -375,40 +375,42 @@ export default function DisplayPage() {
                 </div>
               </div>
 
-              {/* Coluna Direita: Gráfico Circular de Presença (326x326 em 1920x1080) */}
-              <div className="shrink-0 relative w-[17vw] min-w-[200px] max-w-[326px] aspect-square flex items-center justify-center">
-                <svg viewBox="0 0 326 326" className="w-full h-full -rotate-90">
-                  <circle
-                    cx="163"
-                    cy="163"
-                    r={radius}
-                    fill="rgba(6, 29, 69, 0.85)"
-                    stroke="rgba(255, 255, 255, 0.12)"
-                    strokeWidth="22"
-                  />
-                  <circle
-                    cx="163"
-                    cy="163"
-                    r={radius}
-                    fill="transparent"
-                    stroke="#FFC928"
-                    strokeWidth="22"
-                    strokeLinecap="round"
-                    strokeDasharray={circumference}
-                    strokeDashoffset={strokeDashoffset}
-                    className="transition-all duration-700"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <Users className="w-8 h-8 text-[#FFC928] mb-1" />
-                  <span
-                    className={`${robotoCondensed.className} text-[clamp(36px,4.375vw,84px)] font-black tabular-nums leading-none text-[#F8FAFC]`}
-                  >
-                    {pctPresenca.toFixed(1).replace('.', ',')}%
-                  </span>
-                  <span className="text-[clamp(11px,0.9vw,18px)] font-bold uppercase tracking-[3px] text-[#FFE17A] mt-1">
-                    PRESENÇA
-                  </span>
+              {/* Coluna Direita: Gráfico Circular de Presença (área 600x560, diâmetro 520px em 1920x1080) */}
+              <div className="shrink-0 mr-[2vw] w-[clamp(240px,min(31.25vw,51.8dvh),600px)] h-[clamp(220px,min(29.1vw,51.8dvh),560px)] flex items-center justify-center">
+                <div className="relative w-[min(100%,48.1dvh)] aspect-square flex items-center justify-center">
+                  <svg viewBox="0 0 520 520" className="w-full h-full -rotate-90">
+                    <circle
+                      cx="260"
+                      cy="260"
+                      r={radius}
+                      fill="rgba(6, 29, 69, 0.78)"
+                      stroke="rgba(255, 255, 255, 0.14)"
+                      strokeWidth="32"
+                    />
+                    <circle
+                      cx="260"
+                      cy="260"
+                      r={radius}
+                      fill="transparent"
+                      stroke="#FFC928"
+                      strokeWidth="32"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={strokeDashoffset}
+                      className="transition-all duration-700"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <Users className="w-[clamp(24px,min(2.5vw,4.4dvh),48px)] h-[clamp(24px,min(2.5vw,4.4dvh),48px)] text-[#FFC928] mb-1" />
+                    <span
+                      className={`${robotoCondensed.className} text-[clamp(44px,min(6.6vw,11.8dvh),128px)] font-black tabular-nums leading-none text-[#F8FAFC]`}
+                    >
+                      {pctPresenca.toFixed(1).replace('.', ',')}%
+                    </span>
+                    <span className="text-[clamp(14px,min(1.66vw,2.9dvh),32px)] font-extrabold uppercase tracking-[3px] text-[#FFE17A] mt-1">
+                      PRESENÇA
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
