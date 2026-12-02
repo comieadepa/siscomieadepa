@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { gerarDeclaracaoParticipacaoPDF } from '@/lib/eventos/declaracao-participacao-pdf';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import PageLayout from '@/components/PageLayout';
 import { useRequireSupabaseAuth } from '@/hooks/useRequireSupabaseAuth';
@@ -2629,6 +2630,39 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
                               {enviandoCert[ins.id] ? '⏳' : certLabel}
                             </button>
                           )}
+                          {(() => {
+                            const enrIns = quorumMinisterial?.por_inscricao?.[ins.id];
+                            const temPresenca = Boolean(enrIns ? enrIns.credenciado_consolidado : ins.checkin_realizado);
+                            const podeDeclaracao = !isPendente && temPresenca;
+                            return (
+                              <button
+                                title={
+                                  isPendente
+                                    ? 'Declaração disponível apenas para inscrições efetivadas'
+                                    : !temPresenca
+                                      ? 'Declaração disponível apenas para participantes com presença registrada'
+                                      : 'Emitir Declaração de Participação (PDF)'
+                                }
+                                onClick={() => {
+                                  const doc = gerarDeclaracaoParticipacaoPDF({
+                                    nomeInscrito: ins.nome_inscrito,
+                                    cpf: ins.cpf,
+                                    eventoNome: evento.nome,
+                                    dataInicio: evento.data_inicio,
+                                    dataFim: evento.data_fim,
+                                    localEvento: evento.local,
+                                  });
+                                  const blob = doc.output('blob');
+                                  const url = URL.createObjectURL(blob);
+                                  window.open(url, '_blank');
+                                }}
+                                disabled={isSalvando || !podeDeclaracao}
+                                className="text-xs px-2 py-1 bg-indigo-100 text-indigo-700 rounded font-semibold hover:bg-indigo-200 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                📄
+                              </button>
+                            );
+                          })()}
                           {podeRemover && (
                             <button title="Excluir inscrição" onClick={() => solicitarExclusao(ins)} disabled={isSalvando}
                               className="text-xs px-2 py-1 bg-red-100 text-red-600 rounded font-semibold hover:bg-red-200 transition disabled:opacity-50">
