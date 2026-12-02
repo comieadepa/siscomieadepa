@@ -490,64 +490,64 @@ export default function DisplayPage() {
             </div>
           </>
         ) : (
-          /* ── TELA 2: MÉTRICAS GERAIS ── */
-          <div className="flex-1 min-h-0 flex flex-col gap-[2dvh] justify-between">
+          /* ── TELA 2: MÉTRICAS GERAIS PADRONIZADA ── */
+          <div className="flex-1 min-h-0 grid grid-rows-[repeat(4,minmax(0,1fr))] gap-[1.6dvh]">
             {linhasMetricas.map(linha => {
               const pct = linha.dados?.percentual ?? 0;
               return (
                 <div
                   key={linha.titulo}
-                  className="flex-1 min-h-0 bg-[#061D45]/95 border border-[#008CFF]/35 rounded-2xl overflow-hidden grid grid-cols-12 items-stretch"
+                  className="min-h-0 bg-[#061D45]/95 border border-[#008CFF]/35 rounded-2xl grid grid-cols-[33fr_25fr_25fr_17fr] items-stretch"
                 >
-                  <div className={`col-span-4 ${linha.badgeBg} px-6 py-2 flex flex-col justify-center`}>
-                    <div className="flex items-center gap-3">
-                      <Users className="w-8 h-8 md:w-9 md:h-9 text-white shrink-0" />
-                      <span className="text-[clamp(22px,2.2vw,44px)] font-black uppercase tracking-tight leading-none text-white whitespace-nowrap">
+                  <div className={`${linha.badgeBg} rounded-l-2xl px-[1.5vw] py-[0.8dvh] flex flex-col justify-center min-w-0`}>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Users className="w-[clamp(20px,2vw,36px)] h-[clamp(20px,2vw,36px)] text-white shrink-0" />
+                      <span className="text-[clamp(18px,min(2.3vw,4.1dvh),44px)] font-black uppercase tracking-tight leading-none text-white whitespace-nowrap truncate">
                         {linha.titulo}
                       </span>
                     </div>
                     {linha.mostrarAtivos && (
-                      <div className="mt-1.5 flex items-baseline gap-2.5 pl-11">
+                      <div className="mt-[0.6dvh] flex items-baseline gap-2.5 pl-[clamp(28px,2.8vw,48px)]">
                         <span
-                          className={`${robotoCondensed.className} text-[clamp(24px,2.6vw,52px)] font-black tabular-nums leading-none text-[#FFE17A]`}
+                          className={`${robotoCondensed.className} text-[clamp(20px,min(2.7vw,4.8dvh),52px)] font-black tabular-nums leading-none text-[#FFC928]`}
                         >
                           {typeof linha.ativosTotal === 'number' ? fmtNum(linha.ativosTotal) : '—'}
                         </span>
-                        <span className="text-[clamp(14px,1.5vw,30px)] font-extrabold uppercase tracking-wide text-white leading-none">
+                        <span className="text-[clamp(12px,min(1.55vw,2.8dvh),30px)] font-extrabold uppercase tracking-wide text-white leading-none">
                           ATIVOS
                         </span>
                       </div>
                     )}
                   </div>
 
-                  <div className="col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/15">
-                    <span className="text-[clamp(14px,1.65vw,34px)] font-extrabold uppercase tracking-wide text-white">
+                  <div className="flex flex-col items-center justify-center px-3 border-r border-white/15 min-w-0">
+                    <span className="text-[clamp(12px,min(1.5vw,2.7dvh),30px)] font-extrabold uppercase tracking-wide text-white whitespace-nowrap">
                       INSCRITOS EFETIVADOS
                     </span>
                     <span
-                      className={`${robotoCondensed.className} text-[clamp(48px,5vw,100px)] font-black tabular-nums leading-none mt-1 text-white`}
+                      className={`${robotoCondensed.className} text-[clamp(30px,min(4.6vw,8.1dvh),88px)] font-black tabular-nums leading-[1.05] mt-[0.4dvh] text-white`}
                     >
                       {linha.dados ? fmtNum(linha.dados.inscritos_efetivados) : '—'}
                     </span>
                   </div>
 
-                  <div className="col-span-3 flex flex-col items-center justify-center px-4 border-r border-white/15">
-                    <span className="text-[clamp(14px,1.65vw,34px)] font-extrabold uppercase tracking-wide text-white">
+                  <div className="flex flex-col items-center justify-center px-3 border-r border-white/15 min-w-0">
+                    <span className="text-[clamp(12px,min(1.5vw,2.7dvh),30px)] font-extrabold uppercase tracking-wide text-white whitespace-nowrap">
                       CHECK-INS NA PLENÁRIA
                     </span>
                     <span
-                      className={`${robotoCondensed.className} text-[clamp(48px,5vw,100px)] font-black tabular-nums leading-none mt-1 text-white`}
+                      className={`${robotoCondensed.className} text-[clamp(30px,min(4.6vw,8.1dvh),88px)] font-black tabular-nums leading-[1.05] mt-[0.4dvh] text-white`}
                     >
                       {linha.dados ? fmtNum(linha.dados.checkins_plenaria) : '—'}
                     </span>
                   </div>
 
-                  <div className="col-span-2 flex flex-col items-center justify-center px-4">
-                    <span className="text-[clamp(14px,1.65vw,34px)] font-extrabold uppercase tracking-wide text-white">
+                  <div className="flex flex-col items-center justify-center px-3 min-w-0">
+                    <span className="text-[clamp(12px,min(1.5vw,2.7dvh),30px)] font-extrabold uppercase tracking-wide text-white whitespace-nowrap">
                       PRESENÇA
                     </span>
                     <span
-                      className={`${robotoCondensed.className} text-[clamp(46px,4.8vw,96px)] font-black tabular-nums leading-none mt-1 text-[#00E5A0]`}
+                      className={`${robotoCondensed.className} text-[clamp(30px,min(4.6vw,8.1dvh),88px)] font-black tabular-nums leading-[1.05] mt-[0.4dvh] text-[#00E5A0]`}
                     >
                       {linha.dados ? `${pct.toFixed(1).replace('.', ',')}%` : '—'}
                     </span>
