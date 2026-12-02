@@ -230,15 +230,16 @@ export default function DisplayPage() {
       {/* Camada independente de Background */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0"
+        className="pointer-events-none absolute inset-0 z-0"
         style={{
           backgroundImage: "url('/img/bg_display.png')",
           backgroundSize: 'cover',
           backgroundPosition: 'center center',
           backgroundRepeat: 'no-repeat',
+          opacity: 1,
         }}
       />
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 bg-[#03132E]/65" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 bg-[#03132E]/15" />
       <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Roboto+Condensed:wght@700;900&family=Roboto+Mono:wght@700&display=swap');`}</style>
       {/* ── CABEÇALHO (104px em 1920x1080) ── */}
       <header className="shrink-0 h-[9.6dvh] min-h-[72px] bg-[#061D45]/90 border-b border-[#008CFF]/30 px-[2.3vw] flex items-center justify-between gap-4 z-10">
