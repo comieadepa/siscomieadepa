@@ -1340,7 +1340,8 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
     let list = inscricoes.filter(i => {
       const enr = quorumMinisterial?.por_inscricao?.[i.id];
       const credenciadoEfetivo = enr ? enr.credenciado_consolidado : !!i.checkin_realizado;
-      if (busca && !i.nome_inscrito.toLowerCase().includes(busca.toLowerCase()) &&
+      const normBusca = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (busca && !normBusca(i.nome_inscrito).includes(normBusca(busca)) &&
           !matchCpf(i.cpf, busca) && !(i.whatsapp || '').includes(busca)) return false;
       if (filtroSup   && i.supervisao_id !== filtroSup)      return false;
       if (filtroCampo && i.campo_id      !== filtroCampo)    return false;
@@ -5572,7 +5573,8 @@ function TabFinanceiro({ inscricoes, loading, stats, supervisoes, campos, nomeSu
 
   const filtradas = useMemo(() => {
     return inscricoes.filter(i => {
-      if (busca && !i.nome_inscrito.toLowerCase().includes(busca.toLowerCase()) &&
+      const normBusca = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (busca && !normBusca(i.nome_inscrito).includes(normBusca(busca)) &&
           !matchCpf(i.cpf, busca) && !(i.whatsapp || '').includes(busca)) return false;
       if (filtroSup   && i.supervisao_id !== filtroSup)    return false;
       if (filtroCampo && i.campo_id      !== filtroCampo)  return false;
