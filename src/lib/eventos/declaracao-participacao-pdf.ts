@@ -202,7 +202,7 @@ export function gerarDeclaracaoParticipacaoPDF(input: DeclaracaoParticipacaoInpu
     startY: y,
     margin: { left: margin, right: margin, bottom: 18 },
     showHead: 'everyPage',
-    head: [['Data', 'Plenárias', 'Hospedagem Efetiva', 'Refeições Consumidas']],
+    head: [['Data', 'Plenárias', 'Hospedagem Efetiva', 'Registro de Consumo']],
     body: bodyCronologico,
     styles: { fontSize: 7.5, cellPadding: 2, textColor: [30, 41, 59], valign: 'top' },
     headStyles: { fillColor: [18, 59, 99], textColor: [255, 255, 255], fontStyle: 'bold' },
@@ -225,7 +225,6 @@ export function gerarDeclaracaoParticipacaoPDF(input: DeclaracaoParticipacaoInpu
   const pctRefeicoes = temAlim ? (refConsumidas / refPrevistas) * 100 : null;
   const diasAlimDistintos = new Set(refeicoes.map(r => r.data)).size;
   const pctDiasAlim = temAlim ? (diasAlimDistintos / totalDiasAvaliacao) * 100 : null;
-  const mediaDiariaRef = temAlim ? refConsumidas / Math.max(datasCronologicas.length, 1) : null;
 
   const diasHospSet = new Set<string>();
   for (const h of hospedagens) {
@@ -253,9 +252,8 @@ export function gerarDeclaracaoParticipacaoPDF(input: DeclaracaoParticipacaoInpu
     body: [
       ['Dias com presença em plenárias', `${diasPlenariaDistintos} de ${totalDiasAvaliacao} (${pctPlenaria.toFixed(2)}%)`],
       ['Total de presenças em plenárias', `${plenarias.length} registro(s)`],
-      ['Refeições consumidas', temAlim ? `${refConsumidas} de ${refPrevistas} (${pctRefeicoes!.toFixed(2)}%)` : 'Não se aplica'],
-      ['Média diária de refeições consumidas', temAlim ? `${mediaDiariaRef!.toFixed(2)} refeição/dia` : 'Não se aplica'],
-      ['Dias com registro de alimentação', temAlim ? `${diasAlimDistintos} de ${totalDiasAvaliacao} (${pctDiasAlim!.toFixed(2)}%)` : 'Não se aplica'],
+      ['Registros de Consumo', temAlim ? `${refConsumidas} de ${refPrevistas} (${pctRefeicoes!.toFixed(2)}%)` : 'Não se aplica'],
+      ['Dias com Registro de Consumo', temAlim ? `${diasAlimDistintos} de ${totalDiasAvaliacao} (${pctDiasAlim!.toFixed(2)}%)` : 'Não se aplica'],
       ['Dias de hospedagem efetivamente comprovados', hospedagens.length > 0 ? `${diasHospComprovados} dia(s)` : 'Não se aplica'],
       ['ÍNDICE GERAL DE PARTICIPAÇÃO', `${indiceGeral.toFixed(2)}%`],
     ],
