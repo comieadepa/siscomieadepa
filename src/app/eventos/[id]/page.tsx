@@ -2643,18 +2643,31 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
                                       ? 'Declaração disponível apenas para participantes com presença registrada'
                                       : 'Emitir Declaração de Participação (PDF)'
                                 }
-                                onClick={() => {
-                                  const doc = gerarDeclaracaoParticipacaoPDF({
-                                    nomeInscrito: ins.nome_inscrito,
-                                    cpf: ins.cpf,
-                                    eventoNome: evento.nome,
-                                    dataInicio: evento.data_inicio,
-                                    dataFim: evento.data_fim,
-                                    localEvento: evento.local,
-                                  });
-                                  const blob = doc.output('blob');
-                                  const url = URL.createObjectURL(blob);
-                                  window.open(url, '_blank');
+                                onClick={async () => {
+                                  try {
+                                    const res = await fetch(`/api/eventos/${evento.id}/inscricoes/${ins.id}/declaracao-dados`);
+                                    const d = res.ok ? await res.json() : null;
+                                    const doc = gerarDeclaracaoParticipacaoPDF({
+                                      nomeInscrito: ins.nome_inscrito,
+                                      cpf: ins.cpf,
+                                      eventoNome: d?.evento?.nome || evento.nome,
+                                      eventoStatus: d?.evento?.status || evento.status,
+                                      dataInicio: d?.evento?.data_inicio || evento.data_inicio,
+                                      dataFim: d?.evento?.data_fim || evento.data_fim,
+                                      localEvento: d?.evento?.local || evento.local,
+                                      datasAvaliacao: d?.datas_avaliacao,
+                                      plenarias: d?.plenarias,
+                                      refeicoes: d?.refeicoes,
+                                      hospedagens: d?.hospedagens,
+                                      temAlimentacao: d?.inscricao?.alimentacao ?? ins.alimentacao,
+                                      refeicoesPrevistas: d?.inscricao?.quantidade_refeicoes_total ?? d?.inscricao?.refeicoes_total ?? null,
+                                    });
+                                    const blob = doc.output('blob');
+                                    const url = URL.createObjectURL(blob);
+                                    window.open(url, '_blank');
+                                  } catch {
+                                    // fallback silencioso
+                                  }
                                 }}
                                 disabled={isSalvando || !podeDeclaracao}
                                 className="text-xs px-2 py-1 bg-indigo-100 text-indigo-700 rounded font-semibold hover:bg-indigo-200 transition disabled:opacity-40 disabled:cursor-not-allowed"
