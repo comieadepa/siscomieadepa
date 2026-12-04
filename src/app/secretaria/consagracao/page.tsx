@@ -3167,7 +3167,7 @@ export default function ConsagracaoPage() {
                                   className="px-2 py-1 bg-amber-50 text-amber-700 rounded hover:bg-amber-100 transition text-xs font-semibold inline-flex items-center justify-center"
                                   onClick={async () => {
                                     setCertificadoEpiscopadoReg(reg);
-                                    setEpiscopadoModoCasal(Boolean(reg.nome_esposa || reg.esposa));
+                                    setEpiscopadoModoCasal(Boolean(reg.nome_conjuge || reg.nome_esposa || reg.esposa));
                                     if (episcopadoTemplates.length === 0) {
                                       try {
                                         const res = await authenticatedFetch('/api/v1/secretaria/certificados-templates');
@@ -4019,7 +4019,7 @@ export default function ConsagracaoPage() {
                 </div>
                 <div>
                   <span className="text-gray-500 block">Esposa</span>
-                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || 'Não cadastrada'}</span>
+                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.nome_conjuge || certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || 'Não cadastrada'}</span>
                 </div>
                 <div>
                   <label className="text-gray-500 block mb-1">Modelo de Certificado</label>
@@ -4046,7 +4046,7 @@ export default function ConsagracaoPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={!(certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa)}
+                      disabled={!(certificadoEpiscopadoReg.nome_conjuge || certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa)}
                       onClick={() => setEpiscopadoModoCasal(true)}
                       className={`flex-1 py-1 px-2 rounded border text-xs font-semibold disabled:opacity-40 ${episcopadoModoCasal ? 'bg-[#123b63] text-white border-[#123b63]' : 'bg-white text-gray-700 border-gray-300'}`}
                     >
@@ -4077,7 +4077,7 @@ export default function ConsagracaoPage() {
               {(() => {
                 const tpl = episcopadoTemplates.find((t: any) => t.id === episcopadoTemplateId);
                 const nomeCand = certificadoEpiscopadoReg.nome_completo || certificadoEpiscopadoReg.nome || '';
-                const nomeEsp = episcopadoModoCasal ? (certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || '') : '';
+                const nomeEsp = episcopadoModoCasal ? (certificadoEpiscopadoReg.nome_conjuge || certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || '') : '';
                 const substituir = (txt: string) =>
                   String(txt || '')
                     .replace(/\{consagracao_nome\}/g, nomeCand)
@@ -4179,7 +4179,7 @@ export default function ConsagracaoPage() {
                     }
                   }
                   const nomeCand = certificadoEpiscopadoReg.nome_completo || certificadoEpiscopadoReg.nome || '';
-                  const nomeEsp = episcopadoModoCasal ? (certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || '') : '';
+                  const nomeEsp = episcopadoModoCasal ? (certificadoEpiscopadoReg.nome_conjuge || certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || '') : '';
                   const substituir = (txt: string) =>
                     String(txt || '')
                       .replace(/\{consagracao_nome\}/g, nomeCand)
