@@ -16,6 +16,7 @@ import type { Member } from '@/types/supabase';
 import DocumentosMinistro from '@/components/DocumentosMinistro';
 import LoadingTransition from '@/components/LoadingTransition';
 import jsPDF from 'jspdf';
+import { Award } from 'lucide-react';
 
 interface SimpleOption {
   id: string;
@@ -174,6 +175,7 @@ export default function ConsagracaoPage() {
   // CSV Import
   const [csvRows, setCsvRows] = useState<any[]>([]);
   const [csvErro, setCsvErro] = useState('');
+  const [certificadoEpiscopadoReg, setCertificadoEpiscopadoReg] = useState<any | null>(null);
   const [csvSucesso, setCsvSucesso] = useState('');
   const [importing, setImporting] = useState(false);
 
@@ -3152,6 +3154,19 @@ export default function ConsagracaoPage() {
                               </div>
                               <div className="relative group">
                                 <button
+                                  className="px-2 py-1 bg-amber-50 text-amber-700 rounded hover:bg-amber-100 transition text-xs font-semibold inline-flex items-center justify-center"
+                                  onClick={() => setCertificadoEpiscopadoReg(reg)}
+                                  title="Certificado do Curso de Episcopado"
+                                  aria-label="Certificado do Curso de Episcopado"
+                                >
+                                  <Award className="w-3.5 h-3.5" />
+                                </button>
+                                <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-[10px] font-medium text-white opacity-0 group-hover:opacity-100 transition z-10">
+                                  Certificado do Curso de Episcopado
+                                </span>
+                              </div>
+                              <div className="relative group">
+                                <button
                                   className="px-2 py-1 bg-red-50 text-red-700 rounded hover:bg-red-100 transition text-xs font-semibold"
                                   onClick={() => handleDeleteRegistro(reg.id)}
                                   title="Excluir"
@@ -3923,6 +3938,75 @@ export default function ConsagracaoPage() {
                 className="flex-1 px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition font-semibold text-sm"
               >
                 ✕ Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {certificadoEpiscopadoReg && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-2xl overflow-hidden flex flex-col">
+            <div className="bg-[#123b63] px-5 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Award className="w-5 h-5 text-amber-300" />
+                <div>
+                  <h3 className="text-sm font-bold">Certificado do Curso de Episcopado</h3>
+                  <p className="text-[11px] text-blue-100">Pré-visualização vinculada ao candidato selecionado</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCertificadoEpiscopadoReg(null)}
+                className="text-white/80 hover:text-white text-sm font-bold px-2 py-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50 border border-gray-200 rounded-xl p-3.5 text-xs">
+                <div>
+                  <span className="text-gray-500 block">Candidato</span>
+                  <span className="font-bold text-gray-900">{certificadoEpiscopadoReg.nome_completo || certificadoEpiscopadoReg.nome || '-'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">CPF</span>
+                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.cpf ? formatCpf(certificadoEpiscopadoReg.cpf) : '-'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Cargo Pretendido / Atual</span>
+                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.cargo_pretendido || certificadoEpiscopadoReg.cargo_atual || '-'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Campo / Supervisão</span>
+                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.campo_nome || certificadoEpiscopadoReg.campo || '-'}</span>
+                </div>
+              </div>
+
+              <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center bg-slate-50/70">
+                <Award className="w-10 h-10 text-amber-500 mx-auto mb-2 opacity-80" />
+                <p className="text-sm font-bold text-gray-800">Área de Pré-visualização do Certificado</p>
+                <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                  Estrutura preparada para preenchimento automático com o modelo oficial do Curso de Episcopado. A impressão permanecerá desabilitada até a inclusão do modelo oficial no projeto.
+                </p>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setCertificadoEpiscopadoReg(null)}
+                className="px-4 py-2 text-xs font-semibold rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 transition"
+              >
+                Fechar
+              </button>
+              <button
+                type="button"
+                disabled
+                title="Aguardando modelo oficial do Certificado do Curso de Episcopado"
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#123b63] text-white opacity-45 cursor-not-allowed"
+              >
+                Imprimir Certificado
               </button>
             </div>
           </div>

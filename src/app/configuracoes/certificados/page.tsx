@@ -82,17 +82,26 @@ export default function ConfiguracoesCertificadosPage() {
   const backgroundInputRef = useRef<HTMLInputElement>(null);
   const imagemInputRef = useRef<HTMLInputElement>(null);
   const [canvasScale, setCanvasScale] = useState(1);
+  const [zoomManual, setZoomManual] = useState<number | null>(null);
   const roRef = useRef<ResizeObserver | null>(null);
 
   const canvasWrapperRef = useCallback((el: HTMLDivElement | null) => {
     if (roRef.current) { roRef.current.disconnect(); roRef.current = null; }
     if (!el) return;
-    const update = () => setCanvasScale(el.clientWidth / CERTIFICADO_CANVAS.largura);
+    const update = () => {
+      const availW = Math.max(200, el.clientWidth - 24);
+      const availH = Math.max(260, (typeof window !== 'undefined' ? window.innerHeight - 280 : 600));
+      const fit = Math.min(availW / CERTIFICADO_CANVAS.largura, availH / CERTIFICADO_CANVAS.altura, 1);
+      setCanvasScale(fit);
+    };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
+    if (typeof window !== 'undefined') window.addEventListener('resize', update);
     roRef.current = ro;
   }, []);
+
+  const effectiveScale = zoomManual ?? canvasScale;
 
   const [activeMenu, setActiveMenu]       = useState('config-certificados');
   const [loadingData, setLoadingData]     = useState(true);
@@ -483,7 +492,7 @@ export default function ConfiguracoesCertificadosPage() {
           </div>
 
           {/* Area central: canvas */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-4">
             {!templateEmEdicao ? (
               <div className="flex flex-col items-center justify-center h-64 text-gray-400 text-sm">
                 <p className="text-4xl mb-3">+</p>
@@ -521,22 +530,63 @@ export default function ConfiguracoesCertificadosPage() {
                     </div>
                   </div>
 
-                  <div ref={canvasWrapperRef} className="rounded-lg overflow-hidden w-full" style={{ height: `${Math.round(CERTIFICADO_CANVAS.altura * canvasScale)}px`, lineHeight: 0 }}>
-                    <div style={{ transformOrigin: 'top left', transform: `scale(${canvasScale})`, width: `${CERTIFICADO_CANVAS.largura}px`, height: `${CERTIFICADO_CANVAS.altura}px` }}>
-                      <InteractiveCanvas
-                        elementos={templateEmEdicao.elementos}
-                        elementoSelecionado={elementoSelecionado}
-                        elementosSelecionados={elementosSelecionados}
-                        onElementoSelecionado={setElementoSelecionado}
-                        onElementosSelecionados={setElementosSelecionados}
-                        onElementoAtualizado={updateEl}
-                        onMultiplosElementosAtualizados={updateMultiplos}
-                        onElementoRemovido={handleRemoveEl}
-                        getPreviewText={obterPreviewTextoCertificado}
-                        backgroundUrl={templateEmEdicao.backgroundUrl}
-                        larguraCanvas={CERTIFICADO_CANVAS.largura}
-                        alturaCanvas={CERTIFICADO_CANVAS.altura}
-                      />
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 text-xs">
+                    <span className="text-gray-500 font-medium">Zoom do Canvas</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setZoomManual(Math.max(0.25, Number((effectiveScale - 0.1).toFixed(2))))}
+                        className="px-2 py-1 rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 font-bold"
+                        title="Reduzir zoom"
+                      >
+                        −
+                      </button>
+                      <span className="min-w-[46px] text-center font-semibold text-gray-800">
+                        {Math.round(effectiveScale * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setZoomManual(Math.min(2, Number((effectiveScale + 0.1).toFixed(2))))}
+                        className="px-2 py-1 rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 font-bold"
+                        title="Aumentar zoom"
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoomManual(null)}
+                        className="ml-1 px-2.5 py-1 rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 font-medium"
+                      >
+                        Ajustar à tela
+                      </button>
+                    </div>
+                  </div>
+
+                  <div ref={canvasWrapperRef} className="rounded-lg overflow-auto w-full bg-gray-100/80 border border-gray-200 p-3 flex items-center justify-center min-h-[320px]">
+                    <div
+                      className="shrink-0 shadow-sm"
+                      style={{
+                        width: `${Math.round(CERTIFICADO_CANVAS.largura * effectiveScale)}px`,
+                        height: `${Math.round(CERTIFICADO_CANVAS.altura * effectiveScale)}px`,
+                        lineHeight: 0,
+                      }}
+                    >
+                      <div style={{ transformOrigin: 'top left', transform: `scale(${effectiveScale})`, width: `${CERTIFICADO_CANVAS.largura}px`, height: `${CERTIFICADO_CANVAS.altura}px` }}>
+                        <InteractiveCanvas
+                          elementos={templateEmEdicao.elementos}
+                          elementoSelecionado={elementoSelecionado}
+                          elementosSelecionados={elementosSelecionados}
+                          onElementoSelecionado={setElementoSelecionado}
+                          onElementosSelecionados={setElementosSelecionados}
+                          onElementoAtualizado={updateEl}
+                          onMultiplosElementosAtualizados={updateMultiplos}
+                          onElementoRemovido={handleRemoveEl}
+                          getPreviewText={obterPreviewTextoCertificado}
+                          backgroundUrl={templateEmEdicao.backgroundUrl}
+                          larguraCanvas={CERTIFICADO_CANVAS.largura}
+                          alturaCanvas={CERTIFICADO_CANVAS.altura}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
