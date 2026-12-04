@@ -4207,7 +4207,7 @@ export default function ConsagracaoPage() {
                         }
                       }
                     } else if (el.tipo === 'texto' && el.texto) {
-                      const fontPt = Number(el.fontSize || 16) * 0.75;
+                      const fontPt = Number(el.fontSize || 16);
                       doc.setFont('helvetica', el.negrito ? 'bold' : 'normal');
                       doc.setFontSize(fontPt);
                       const hex = String(el.cor || '#111827').replace('#', '');
