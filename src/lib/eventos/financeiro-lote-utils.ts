@@ -66,6 +66,12 @@ export function identificarResponsavelFinanceiro(
   return false;
 }
 
+export function calcularArrecadacaoBrutaInscricao(
+  inscricao: { valor_pago?: number | null; valor_final?: number | null }
+): number {
+  return Number(inscricao.valor_pago ?? inscricao.valor_final ?? 0);
+}
+
 export function calcularValorFinanceiroInscricao(
   inscricao: InscricaoFinanceiro,
   lote: LoteFinanceiro | null,

@@ -103,6 +103,7 @@ export interface DashboardExecutivoData {
         pix_online: { count: number; total: number };
         pix_balcao: { count: number; total: number };
         cartao_online: { count: number; total: number };
+        lotes_asaas: { count: number; total: number };
         subtotal: { count: number; total: number };
       };
       balcao: {
@@ -110,14 +111,13 @@ export interface DashboardExecutivoData {
         cartao_maquineta: { count: number; total: number };
         cartao_debito: { count: number; total: number };
         dinheiro: { count: number; total: number };
+        sem_caixa: { count: number; total: number };
+        lotes_caixa?: { count: number; total: number };
         subtotal: { count: number; total: number };
       };
-      sem_vinculo: {
-        pix_online: { count: number; total: number };
-        pix_balcao: { count: number; total: number };
-        cartao_balcao: { count: number; total: number };
-        dinheiro_balcao: { count: number; total: number };
-        lotes_demais: { count: number; total: number };
+      nao_identificado?: {
+        individuais: { count: number; total: number };
+        lotes_sem_vinculo: { count: number; total: number };
         subtotal: { count: number; total: number };
       };
     };
@@ -966,17 +966,17 @@ function renderizarFinanceiro(doc: jsPDF, data: DashboardExecutivoData, startY: 
       {
         label: 'Arrecadação ASAAS',
         value: fmtMoeda(det.asaas.subtotal.total),
-        sub: `${fmtNum(det.asaas.subtotal.count)} liquidações online/gateway`,
+        sub: `${fmtNum(det.asaas.subtotal.count)} individuais e lotes`,
       },
       {
         label: 'Arrecadação Balcão',
         value: fmtMoeda(det.balcao.subtotal.total),
-        sub: `${fmtNum(det.balcao.subtotal.count)} recebimentos em caixa`,
+        sub: `${fmtNum(det.balcao.subtotal.count)} recebimentos presenciais`,
       },
       {
-        label: 'Sem Vínculo Comprovado',
-        value: fmtMoeda(det.sem_vinculo.subtotal.total),
-        sub: `${fmtNum(det.sem_vinculo.subtotal.count)} registros sem ID ASAAS/caixa`,
+        label: 'Balcão sem Sessão de Caixa',
+        value: fmtMoeda(det.balcao.sem_caixa.total),
+        sub: `${fmtNum(det.balcao.sem_caixa.count)} reg. (já integra o subtotal Balcão)`,
       },
     ];
     y = desenharKpiGrid(doc, y, kpisOrigem);
@@ -1009,8 +1009,9 @@ function renderizarFinanceiro(doc: jsPDF, data: DashboardExecutivoData, startY: 
         ['PIX ASAAS — inscrição online', det.asaas.pix_online],
         ['PIX ASAAS — inscrição no balcão', det.asaas.pix_balcao],
         ['Cartão de crédito online ASAAS', det.asaas.cartao_online],
+        ['Lotes liquidados via ASAAS', det.asaas.lotes_asaas],
       ],
-      'Subtotal ASAAS',
+      'Subtotal ASAAS (Individuais e Lotes)',
       det.asaas.subtotal,
     );
 
@@ -1021,23 +1022,23 @@ function renderizarFinanceiro(doc: jsPDF, data: DashboardExecutivoData, startY: 
         ['Cartão via maquineta', det.balcao.cartao_maquineta],
         ['Cartão de débito', det.balcao.cartao_debito],
         ['Dinheiro em espécie', det.balcao.dinheiro],
+        ['Balcão sem sessão de caixa (operador identificado)', det.balcao.sem_caixa],
       ],
       'Subtotal Balcão',
       det.balcao.subtotal,
     );
 
-    pushGroup(
-      '3. ARRECADAÇÃO SEM VÍNCULO FINANCEIRO COMPROVADO',
-      [
-        ['PIX online sem vínculo', det.sem_vinculo.pix_online],
-        ['PIX balcão sem vínculo', det.sem_vinculo.pix_balcao],
-        ['Cartão balcão sem vínculo', det.sem_vinculo.cartao_balcao],
-        ['Dinheiro balcão sem vínculo', det.sem_vinculo.dinheiro_balcao],
-        ['Lotes e demais registros sem identificação financeira', det.sem_vinculo.lotes_demais],
-      ],
-      'Subtotal sem vínculo comprovado',
-      det.sem_vinculo.subtotal,
-    );
+    if (det.nao_identificado && det.nao_identificado.subtotal.count > 0) {
+      pushGroup(
+        '3. ORIGEM NÃO IDENTIFICADA',
+        [
+          ['Inscrições individuais sem vínculo', det.nao_identificado.individuais],
+          ['Lotes pagos sem vínculo ASAAS/caixa', det.nao_identificado.lotes_sem_vinculo],
+        ],
+        'Subtotal origem não identificada',
+        det.nao_identificado.subtotal,
+      );
+    }
 
     bodyDet.push(['TOTAL GERAL ARRECADADO', fmtNum(totalPagos), fmtMoeda(totalArrecadado), '100.00%']);
 

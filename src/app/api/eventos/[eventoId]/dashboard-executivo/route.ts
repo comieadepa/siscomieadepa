@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireEventoPermission } from '@/lib/evento-guard';
+import { calcularConsolidadoFinanceiroEvento } from '@/lib/eventos/consolidado-financeiro';
 import {
   calcularQuorumMinisterialUnificado,
   type MemberOficialRow,
@@ -99,7 +100,7 @@ export async function GET(
           'id, nome_inscrito, cpf, tipo_inscricao, supervisao_id, campo_id, ' +
           'status_pagamento, checkin_realizado, alimentacao, refeicoes_utilizadas, refeicoes_total, ' +
           'quantidade_refeicoes_total, quantidade_refeicoes_usadas, quantidade_refeicoes_saldo, ' +
-          'ministro_snapshot, hospedagem, valor_pago, valor_final, valor_original, desconto_valor, forma_pagamento, asaas_payment_id, caixa_sessao_id, origem',
+          'ministro_snapshot, hospedagem, valor_pago, valor_final, valor_original, desconto_valor, forma_pagamento, asaas_payment_id, caixa_sessao_id, origem, lote_id, operador_id, operador_nome',
         )
         .eq('evento_id', eventoId)
         .neq('status_pagamento', 'cancelado')
@@ -450,138 +451,16 @@ export async function GET(
     .sort((a, b) => b.inscritos - a.inscritos);
 
 
-  // ── RESUMO FINANCEIRO OFICIAL ─────────────────────────────────────────
-  let totalArrecadado = 0;
-  let totalIsentos = 0;
-  let totalPagosQtd = 0;
-  let totalPendentesQtd = 0;
-  const formasPagamentoMap = new Map<string, { count: number; total: number }>();
+  // ── RESUMO FINANCEIRO OFICIAL (SERVIÇO CENTRALIZADO) ──────────────────
+  const { data: lotesEvento } = await supabase
+    .from('evento_lotes_inscricao')
+    .select('id, status_pagamento, valor_total, asaas_payment_id')
+    .eq('evento_id', eventoId);
 
-  type FinItem = { count: number; total: number };
-  const mkItem = (): FinItem => ({ count: 0, total: 0 });
-  const addItem = (item: FinItem, v: number) => {
-    item.count++;
-    item.total += v;
-  };
-  const roundItem = (item: FinItem): FinItem => ({
-    count: item.count,
-    total: Math.round(item.total * 100) / 100,
-  });
-
-  const asaasDet = {
-    pix_online: mkItem(),
-    pix_balcao: mkItem(),
-    cartao_online: mkItem(),
-  };
-  const balcaoDet = {
-    pix_caixa: mkItem(),
-    cartao_maquineta: mkItem(),
-    cartao_debito: mkItem(),
-    dinheiro: mkItem(),
-  };
-  const semVinculoDet = {
-    pix_online: mkItem(),
-    pix_balcao: mkItem(),
-    cartao_balcao: mkItem(),
-    dinheiro_balcao: mkItem(),
-    lotes_demais: mkItem(),
-  };
-
-  for (const i of inscricoes) {
-    const val = Number(i.valor_pago ?? i.valor_final ?? 0);
-    const forma = (i.forma_pagamento || 'nao_informado').toLowerCase();
-
-    if (i.status_pagamento === 'pago') {
-      totalPagosQtd++;
-      totalArrecadado += val;
-      if (!formasPagamentoMap.has(forma)) formasPagamentoMap.set(forma, { count: 0, total: 0 });
-      const f = formasPagamentoMap.get(forma)!;
-      f.count++;
-      f.total += val;
-
-      const hasCaixa = Boolean((i as any).caixa_sessao_id);
-      const hasAsaas = Boolean((i as any).asaas_payment_id && String((i as any).asaas_payment_id).trim());
-      const origem = String((i as any).origem || '').toLowerCase();
-
-      if (hasCaixa) {
-        if (forma === 'pix') addItem(balcaoDet.pix_caixa, val);
-        else if (forma === 'debito') addItem(balcaoDet.cartao_debito, val);
-        else if (forma === 'cartao' || forma === 'credito') addItem(balcaoDet.cartao_maquineta, val);
-        else if (forma === 'dinheiro') addItem(balcaoDet.dinheiro, val);
-        else addItem(semVinculoDet.lotes_demais, val);
-      } else if (hasAsaas && (forma === 'pix' || forma === 'cartao' || forma === 'credito')) {
-        if (forma === 'pix') {
-          if (origem === 'balcao') addItem(asaasDet.pix_balcao, val);
-          else addItem(asaasDet.pix_online, val);
-        } else {
-          addItem(asaasDet.cartao_online, val);
-        }
-      } else {
-        if (forma === 'pix') {
-          if (origem === 'balcao') addItem(semVinculoDet.pix_balcao, val);
-          else addItem(semVinculoDet.pix_online, val);
-        } else if (forma === 'cartao' || forma === 'credito' || forma === 'debito') {
-          addItem(semVinculoDet.cartao_balcao, val);
-        } else if (forma === 'dinheiro') {
-          addItem(semVinculoDet.dinheiro_balcao, val);
-        } else {
-          addItem(semVinculoDet.lotes_demais, val);
-        }
-      }
-    } else if (i.status_pagamento === 'isento') {
-      totalIsentos++;
-    } else if (i.status_pagamento === 'pendente') {
-      totalPendentesQtd++;
-    }
-  }
-
-  const formas_pagamento = [...formasPagamentoMap.entries()]
-    .map(([forma, v]) => ({ forma, count: v.count, total: Math.round(v.total * 100) / 100 }))
-    .sort((a, b) => b.total - a.total);
-
-  const subtotalAsaas: FinItem = {
-    count: asaasDet.pix_online.count + asaasDet.pix_balcao.count + asaasDet.cartao_online.count,
-    total: Math.round((asaasDet.pix_online.total + asaasDet.pix_balcao.total + asaasDet.cartao_online.total) * 100) / 100,
-  };
-  const subtotalBalcao: FinItem = {
-    count: balcaoDet.pix_caixa.count + balcaoDet.cartao_maquineta.count + balcaoDet.cartao_debito.count + balcaoDet.dinheiro.count,
-    total: Math.round((balcaoDet.pix_caixa.total + balcaoDet.cartao_maquineta.total + balcaoDet.cartao_debito.total + balcaoDet.dinheiro.total) * 100) / 100,
-  };
-  const subtotalSemVinculo: FinItem = {
-    count: semVinculoDet.pix_online.count + semVinculoDet.pix_balcao.count + semVinculoDet.cartao_balcao.count + semVinculoDet.dinheiro_balcao.count + semVinculoDet.lotes_demais.count,
-    total: Math.round((semVinculoDet.pix_online.total + semVinculoDet.pix_balcao.total + semVinculoDet.cartao_balcao.total + semVinculoDet.dinheiro_balcao.total + semVinculoDet.lotes_demais.total) * 100) / 100,
-  };
-
-  const financeiro = {
-    total_arrecadado: Math.round(totalArrecadado * 100) / 100,
-    total_pagos: totalPagosQtd,
-    total_isentos: totalIsentos,
-    total_pendentes: totalPendentesQtd,
-    formas_pagamento,
-    consolidado_detalhado: {
-      asaas: {
-        pix_online: roundItem(asaasDet.pix_online),
-        pix_balcao: roundItem(asaasDet.pix_balcao),
-        cartao_online: roundItem(asaasDet.cartao_online),
-        subtotal: subtotalAsaas,
-      },
-      balcao: {
-        pix_caixa: roundItem(balcaoDet.pix_caixa),
-        cartao_maquineta: roundItem(balcaoDet.cartao_maquineta),
-        cartao_debito: roundItem(balcaoDet.cartao_debito),
-        dinheiro: roundItem(balcaoDet.dinheiro),
-        subtotal: subtotalBalcao,
-      },
-      sem_vinculo: {
-        pix_online: roundItem(semVinculoDet.pix_online),
-        pix_balcao: roundItem(semVinculoDet.pix_balcao),
-        cartao_balcao: roundItem(semVinculoDet.cartao_balcao),
-        dinheiro_balcao: roundItem(semVinculoDet.dinheiro_balcao),
-        lotes_demais: roundItem(semVinculoDet.lotes_demais),
-        subtotal: subtotalSemVinculo,
-      },
-    },
-  };
+  const financeiro = calcularConsolidadoFinanceiroEvento(
+    inscricoes as any,
+    (lotesEvento || []) as any
+  );
 
 
   const ocupacaoPorAlojMap = new Map<string, { ocupadas: number; checkins: number }>();

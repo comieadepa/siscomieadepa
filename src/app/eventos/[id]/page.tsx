@@ -30,6 +30,7 @@ import ModalConciliacaoAsaas from './ModalConciliacaoAsaas';
 import ModalDetalhesLote from './ModalDetalhesLote';
 import GerenciadorLocaisCheckin from './GerenciadorLocaisCheckin';
 import { RelatorioPresencasPlenaria, RelatorioConsumoRestaurante } from './RelatoriosLocais';
+import { calcularConsolidadoFinanceiroEvento, type LoteConsolidadoInput } from '@/lib/eventos/consolidado-financeiro';
 import { calcularValorFinanceiroInscricao, formatarValorUI, identificarResponsavelFinanceiro } from '@/lib/eventos/financeiro-lote-utils';
 import { matchCpf, getCpfSearchVariants } from '@/lib/cpf';
 import type { QuorumMinisterialUnificadoResult } from '@/lib/ago-quorum-unificado';
@@ -277,6 +278,7 @@ export default function GerenciarEventoPage() {
 
   const [evento,     setEvento]     = useState<Evento | null>(null);
   const [inscricoes, setInscricoes] = useState<Inscricao[]>([]);
+  const [lotesEvento, setLotesEvento] = useState<LoteConsolidadoInput[]>([]);
   const [quorumMinisterial, setQuorumMinisterial] = useState<QuorumMinisterialUnificadoResult | null>(null);
   const [equipe,     setEquipe]     = useState<Equipe[]>([]);
   const [supervisoes, setSupervisoes] = useState<Supervisao[]>([]);
@@ -552,6 +554,7 @@ export default function GerenciarEventoPage() {
     const enriched = enrichData(allData, lotesMap);
 
     setInscricoes(enriched);
+    setLotesEvento(Object.values(lotesMap) as LoteConsolidadoInput[]);
     setLoadingInsc(false);
   }, [id, supabase]);
 
@@ -704,14 +707,11 @@ export default function GerenciarEventoPage() {
       pagos:        pagos.length,
       pendentes:    pend.length,
       isentos:      isentos.length,
-      arrecadado:   pagos.reduce((a, i) => {
-        const outras = i.lote_id ? inscricoes.filter(o => o.lote_id === i.lote_id) : [];
-        return a + calcularValorFinanceiroInscricao(i, i.lote || null, outras);
-      }, 0),
+      arrecadado:   calcularConsolidadoFinanceiroEvento(inscricoes, lotesEvento).total_arrecadado,
       checkins:     inscricoes.filter(i => i.checkin_realizado).length,
       etiquetas:    inscricoes.filter(i => i.etiqueta_impressa).length,
     };
-  }, [inscricoes]);
+  }, [inscricoes, lotesEvento]);
 
   const nomeSup = (sid: string | null) => supervisoes.find(s => s.id === sid)?.nome ?? '-';
   const nomeCampo = (cid: string | null) => campos.find(c => c.id === cid)?.nome ?? '-';
