@@ -816,6 +816,34 @@ export default function ConfiguracoesCertificadosPage() {
                 </div>
 
                 <div>
+                  <p className="text-xs font-bold text-gray-500 mb-1">Obreiros / Consagração</p>
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      { placeholder: '{consagracao_nome}', label: 'Nome do Candidato' },
+                      { placeholder: '{consagracao_esposa}', label: 'Nome da Esposa' },
+                      { placeholder: '{consagracao_processo}', label: 'Processo' },
+                      { placeholder: '{consagracao_categoria}', label: 'Categoria / Cargo' },
+                      { placeholder: '{consagracao_igreja}', label: 'Igreja' },
+                      { placeholder: '{consagracao_campo}', label: 'Campo' },
+                      { placeholder: '{consagracao_regiao}', label: 'Região' },
+                      { placeholder: '{consagracao_supervisao}', label: 'Supervisão' },
+                      { placeholder: '{consagracao_curso_periodo}', label: 'Período do Curso' },
+                      { placeholder: '{consagracao_certificado_data}', label: 'Data de Emissão' },
+                    ].map((ph) => (
+                      <button
+                        key={ph.placeholder}
+                        onClick={() => handleAddPlaceholderEl(ph.placeholder)}
+                        disabled={!templateEmEdicao}
+                        title={ph.label}
+                        className="bg-gray-100 hover:bg-blue-50 hover:text-blue-600 px-1.5 py-0.5 rounded text-[10px] font-mono border border-gray-200 transition"
+                      >
+                        {ph.placeholder}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
                   <p className="text-xs font-bold text-gray-500 mb-1">Eventos</p>
                   <div className="flex flex-wrap gap-1">
                     {[

@@ -176,6 +176,13 @@ export default function ConsagracaoPage() {
   const [csvRows, setCsvRows] = useState<any[]>([]);
   const [csvErro, setCsvErro] = useState('');
   const [certificadoEpiscopadoReg, setCertificadoEpiscopadoReg] = useState<any | null>(null);
+  const [episcopadoTemplates, setEpiscopadoTemplates] = useState<any[]>([]);
+  const [episcopadoTemplateId, setEpiscopadoTemplateId] = useState<string>('');
+  const [episcopadoModoCasal, setEpiscopadoModoCasal] = useState<boolean>(false);
+  const [episcopadoPeriodo, setEpiscopadoPeriodo] = useState<string>('setembro de 2025');
+  const [episcopadoDataEmissao, setEpiscopadoDataEmissao] = useState<string>(
+    new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Belem' })
+  );
   const [csvSucesso, setCsvSucesso] = useState('');
   const [importing, setImporting] = useState(false);
 
@@ -3155,7 +3162,25 @@ export default function ConsagracaoPage() {
                               <div className="relative group">
                                 <button
                                   className="px-2 py-1 bg-amber-50 text-amber-700 rounded hover:bg-amber-100 transition text-xs font-semibold inline-flex items-center justify-center"
-                                  onClick={() => setCertificadoEpiscopadoReg(reg)}
+                                  onClick={async () => {
+                                    setCertificadoEpiscopadoReg(reg);
+                                    setEpiscopadoModoCasal(Boolean(reg.nome_esposa || reg.esposa));
+                                    if (episcopadoTemplates.length === 0) {
+                                      try {
+                                        const res = await authenticatedFetch('/api/v1/secretaria/certificados-templates');
+                                        if (res.ok) {
+                                          const json = await res.json();
+                                          const list = json?.templates || json?.data || (Array.isArray(json) ? json : []);
+                                          setEpiscopadoTemplates(list);
+                                          const curso = list.find((t: any) => String(t.nome || '').toUpperCase().includes('CURSO EPISCOPADO'));
+                                          if (curso) setEpiscopadoTemplateId(curso.id);
+                                          else if (list[0]) setEpiscopadoTemplateId(list[0].id);
+                                        }
+                                      } catch {
+                                        // fallback silencioso
+                                      }
+                                    }
+                                  }}
                                   title="Certificado do Curso de Episcopado"
                                   aria-label="Certificado do Curso de Episcopado"
                                 >
@@ -3970,26 +3995,114 @@ export default function ConsagracaoPage() {
                   <span className="font-bold text-gray-900">{certificadoEpiscopadoReg.nome_completo || certificadoEpiscopadoReg.nome || '-'}</span>
                 </div>
                 <div>
-                  <span className="text-gray-500 block">CPF</span>
-                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.cpf ? formatCpf(certificadoEpiscopadoReg.cpf) : '-'}</span>
+                  <span className="text-gray-500 block">Esposa</span>
+                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || 'Não cadastrada'}</span>
                 </div>
                 <div>
-                  <span className="text-gray-500 block">Cargo Pretendido / Atual</span>
-                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.cargo_pretendido || certificadoEpiscopadoReg.cargo_atual || '-'}</span>
+                  <label className="text-gray-500 block mb-1">Modelo de Certificado</label>
+                  <select
+                    value={episcopadoTemplateId}
+                    onChange={e => setEpiscopadoTemplateId(e.target.value)}
+                    className="w-full border border-gray-300 rounded px-2 py-1 text-xs bg-white text-gray-800"
+                  >
+                    <option value="">Selecione o modelo...</option>
+                    {episcopadoTemplates.map((t: any) => (
+                      <option key={t.id} value={t.id}>{t.nome}</option>
+                    ))}
+                  </select>
                 </div>
                 <div>
-                  <span className="text-gray-500 block">Campo / Supervisão</span>
-                  <span className="font-semibold text-gray-800">{certificadoEpiscopadoReg.campo_nome || certificadoEpiscopadoReg.campo || '-'}</span>
+                  <label className="text-gray-500 block mb-1">Emissão</label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEpiscopadoModoCasal(false)}
+                      className={`flex-1 py-1 px-2 rounded border text-xs font-semibold ${!episcopadoModoCasal ? 'bg-[#123b63] text-white border-[#123b63]' : 'bg-white text-gray-700 border-gray-300'}`}
+                    >
+                      Individual
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!(certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa)}
+                      onClick={() => setEpiscopadoModoCasal(true)}
+                      className={`flex-1 py-1 px-2 rounded border text-xs font-semibold disabled:opacity-40 ${episcopadoModoCasal ? 'bg-[#123b63] text-white border-[#123b63]' : 'bg-white text-gray-700 border-gray-300'}`}
+                    >
+                      Casal
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-gray-500 block mb-1">Período do Curso</label>
+                  <input
+                    type="text"
+                    value={episcopadoPeriodo}
+                    onChange={e => setEpiscopadoPeriodo(e.target.value)}
+                    className="w-full border border-gray-300 rounded px-2 py-1 text-xs bg-white text-gray-800"
+                  />
+                </div>
+                <div>
+                  <label className="text-gray-500 block mb-1">Data de Emissão</label>
+                  <input
+                    type="text"
+                    value={episcopadoDataEmissao}
+                    onChange={e => setEpiscopadoDataEmissao(e.target.value)}
+                    className="w-full border border-gray-300 rounded px-2 py-1 text-xs bg-white text-gray-800"
+                  />
                 </div>
               </div>
 
-              <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center bg-slate-50/70">
-                <Award className="w-10 h-10 text-amber-500 mx-auto mb-2 opacity-80" />
-                <p className="text-sm font-bold text-gray-800">Área de Pré-visualização do Certificado</p>
-                <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
-                  Estrutura preparada para preenchimento automático com o modelo oficial do Curso de Episcopado. A impressão permanecerá desabilitada até a inclusão do modelo oficial no projeto.
-                </p>
-              </div>
+              {(() => {
+                const tpl = episcopadoTemplates.find((t: any) => t.id === episcopadoTemplateId);
+                const nomeCand = certificadoEpiscopadoReg.nome_completo || certificadoEpiscopadoReg.nome || '';
+                const nomeEsp = episcopadoModoCasal ? (certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || '') : '';
+                const substituir = (txt: string) =>
+                  String(txt || '')
+                    .replace(/\{consagracao_nome\}/g, nomeCand)
+                    .replace(/\{consagracao_esposa\}/g, nomeEsp)
+                    .replace(/\{consagracao_processo\}/g, certificadoEpiscopadoReg.numero_processo || certificadoEpiscopadoReg.processo || '')
+                    .replace(/\{consagracao_categoria\}/g, certificadoEpiscopadoReg.cargo_pretendido || certificadoEpiscopadoReg.categoria || '')
+                    .replace(/\{consagracao_igreja\}/g, certificadoEpiscopadoReg.igreja_nome || certificadoEpiscopadoReg.igreja || '')
+                    .replace(/\{consagracao_campo\}/g, certificadoEpiscopadoReg.campo_nome || certificadoEpiscopadoReg.campo || '')
+                    .replace(/\{consagracao_regiao\}/g, certificadoEpiscopadoReg.regiao_nome || certificadoEpiscopadoReg.regiao || '')
+                    .replace(/\{consagracao_supervisao\}/g, certificadoEpiscopadoReg.supervisao_nome || certificadoEpiscopadoReg.supervisao || '')
+                    .replace(/\{consagracao_curso_periodo\}/g, episcopadoPeriodo)
+                    .replace(/\{consagracao_certificado_data\}/g, episcopadoDataEmissao);
+
+                if (!tpl) {
+                  return (
+                    <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center bg-slate-50/70">
+                      <Award className="w-10 h-10 text-amber-500 mx-auto mb-2 opacity-80" />
+                      <p className="text-sm font-bold text-gray-800">Selecione o modelo CURSO EPISCOPADO</p>
+                      <p className="text-xs text-gray-500 mt-1">Os placeholders serão preenchidos automaticamente na pré-visualização.</p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="border border-gray-200 rounded-xl p-3 bg-gray-50">
+                    <div className="relative w-full aspect-[297/210] bg-white overflow-hidden rounded border border-gray-200">
+                      {tpl.backgroundUrl && (
+                        <img src={tpl.backgroundUrl} alt={tpl.nome} className="w-full h-full object-contain" />
+                      )}
+                      {(tpl.elementos || []).map((el: any) => (
+                        <div
+                          key={el.id}
+                          style={{
+                            position: 'absolute',
+                            left: `${(Number(el.x || 0) / 840) * 100}%`,
+                            top: `${(Number(el.y || 0) / 595) * 100}%`,
+                            fontSize: `${Math.max(7, Math.round(Number(el.fontSize || 14) * 0.65))}px`,
+                            color: el.cor || '#111827',
+                            fontWeight: el.negrito ? 'bold' : 'normal',
+                          }}
+                        >
+                          {substituir(el.texto || '')}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="px-5 py-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-end gap-3">
@@ -4002,9 +4115,49 @@ export default function ConsagracaoPage() {
               </button>
               <button
                 type="button"
-                disabled
-                title="Aguardando modelo oficial do Certificado do Curso de Episcopado"
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#123b63] text-white opacity-45 cursor-not-allowed"
+                disabled={!episcopadoTemplateId}
+                onClick={async () => {
+                  const tpl = episcopadoTemplates.find((t: any) => t.id === episcopadoTemplateId);
+                  if (!tpl) return;
+                  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                  if (tpl.backgroundUrl) {
+                    try {
+                      const res = await fetch(tpl.backgroundUrl);
+                      const blob = await res.blob();
+                      const b64 = await new Promise<string>(r => {
+                        const rd = new FileReader();
+                        rd.onloadend = () => r(String(rd.result || ''));
+                        rd.readAsDataURL(blob);
+                      });
+                      if (b64) doc.addImage(b64, 'PNG', 0, 0, 297, 210);
+                    } catch {
+                      // segue sem fundo se bloqueado por CORS
+                    }
+                  }
+                  const nomeCand = certificadoEpiscopadoReg.nome_completo || certificadoEpiscopadoReg.nome || '';
+                  const nomeEsp = episcopadoModoCasal ? (certificadoEpiscopadoReg.nome_esposa || certificadoEpiscopadoReg.esposa || '') : '';
+                  const substituir = (txt: string) =>
+                    String(txt || '')
+                      .replace(/\{consagracao_nome\}/g, nomeCand)
+                      .replace(/\{consagracao_esposa\}/g, nomeEsp)
+                      .replace(/\{consagracao_processo\}/g, certificadoEpiscopadoReg.numero_processo || certificadoEpiscopadoReg.processo || '')
+                      .replace(/\{consagracao_categoria\}/g, certificadoEpiscopadoReg.cargo_pretendido || certificadoEpiscopadoReg.categoria || '')
+                      .replace(/\{consagracao_igreja\}/g, certificadoEpiscopadoReg.igreja_nome || certificadoEpiscopadoReg.igreja || '')
+                      .replace(/\{consagracao_campo\}/g, certificadoEpiscopadoReg.campo_nome || certificadoEpiscopadoReg.campo || '')
+                      .replace(/\{consagracao_regiao\}/g, certificadoEpiscopadoReg.regiao_nome || certificadoEpiscopadoReg.regiao || '')
+                      .replace(/\{consagracao_supervisao\}/g, certificadoEpiscopadoReg.supervisao_nome || certificadoEpiscopadoReg.supervisao || '')
+                      .replace(/\{consagracao_curso_periodo\}/g, episcopadoPeriodo)
+                      .replace(/\{consagracao_certificado_data\}/g, episcopadoDataEmissao);
+                  for (const el of tpl.elementos || []) {
+                    if (el.tipo === 'texto' && el.texto) {
+                      doc.setFont('helvetica', el.negrito ? 'bold' : 'normal');
+                      doc.setFontSize(Number(el.fontSize || 14));
+                      doc.text(substituir(el.texto), (Number(el.x || 0) / 840) * 297, (Number(el.y || 0) / 595) * 210);
+                    }
+                  }
+                  window.open(URL.createObjectURL(doc.output('blob')), '_blank');
+                }}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#123b63] text-white hover:bg-[#0f2a45] transition disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 Imprimir Certificado
               </button>
