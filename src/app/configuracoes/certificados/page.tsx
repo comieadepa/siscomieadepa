@@ -89,9 +89,9 @@ export default function ConfiguracoesCertificadosPage() {
     if (roRef.current) { roRef.current.disconnect(); roRef.current = null; }
     if (!el) return;
     const update = () => {
-      const availW = Math.max(200, el.clientWidth - 24);
-      const availH = Math.max(260, (typeof window !== 'undefined' ? window.innerHeight - 280 : 600));
-      const fit = Math.min(availW / CERTIFICADO_CANVAS.largura, availH / CERTIFICADO_CANVAS.altura, 1);
+      const availW = Math.max(200, el.clientWidth - 12);
+      const availH = Math.max(300, (typeof window !== 'undefined' ? window.innerHeight - 210 : 680));
+      const fit = Math.min(availW / CERTIFICADO_CANVAS.largura, availH / CERTIFICADO_CANVAS.altura, 1.5);
       setCanvasScale(fit);
     };
     update();
@@ -492,7 +492,7 @@ export default function ConfiguracoesCertificadosPage() {
           </div>
 
           {/* Area central: canvas */}
-          <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-4">
+          <div className="flex-1 min-w-0 overflow-y-auto p-3 space-y-3">
             {!templateEmEdicao ? (
               <div className="flex flex-col items-center justify-center h-64 text-gray-400 text-sm">
                 <p className="text-4xl mb-3">+</p>
@@ -500,7 +500,7 @@ export default function ConfiguracoesCertificadosPage() {
               </div>
             ) : (
               <>
-                <div className="bg-white rounded-lg shadow border border-gray-200 p-5 space-y-4">
+                <div className="bg-white rounded-lg shadow border border-gray-200 p-3 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="text-base font-semibold text-gray-900">{templateEmEdicao.nome}</h3>
@@ -562,7 +562,7 @@ export default function ConfiguracoesCertificadosPage() {
                     </div>
                   </div>
 
-                  <div ref={canvasWrapperRef} className="rounded-lg overflow-auto w-full bg-gray-100/80 border border-gray-200 p-3 flex items-center justify-center min-h-[320px]">
+                  <div ref={canvasWrapperRef} className="rounded-lg overflow-auto w-full bg-gray-100/80 border border-gray-200 p-1.5 flex items-center justify-center min-h-[380px]">
                     <div
                       className="shrink-0 shadow-sm"
                       style={{
