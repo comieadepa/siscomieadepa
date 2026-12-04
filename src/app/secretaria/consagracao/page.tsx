@@ -4084,21 +4084,42 @@ export default function ConsagracaoPage() {
                       {tpl.backgroundUrl && (
                         <img src={tpl.backgroundUrl} alt={tpl.nome} className="w-full h-full object-contain" />
                       )}
-                      {(tpl.elementos || []).map((el: any) => (
-                        <div
-                          key={el.id}
-                          style={{
-                            position: 'absolute',
-                            left: `${(Number(el.x || 0) / 840) * 100}%`,
-                            top: `${(Number(el.y || 0) / 595) * 100}%`,
-                            fontSize: `${Math.max(7, Math.round(Number(el.fontSize || 14) * 0.65))}px`,
-                            color: el.cor || '#111827',
-                            fontWeight: el.negrito ? 'bold' : 'normal',
-                          }}
-                        >
-                          {substituir(el.texto || '')}
-                        </div>
-                      ))}
+                      {(tpl.elementos || []).map((el: any) => {
+                        const baseStyle: React.CSSProperties = {
+                          position: 'absolute',
+                          left: `${(Number(el.x || 0) / 840) * 100}%`,
+                          top: `${(Number(el.y || 0) / 595) * 100}%`,
+                          width: el.largura ? `${(Number(el.largura) / 840) * 100}%` : undefined,
+                          height: el.altura ? `${(Number(el.altura) / 595) * 100}%` : undefined,
+                        };
+                        if (el.tipo === 'imagem') {
+                          const imgSrc = el.imagemUrl || el.url || el.src;
+                          if (!imgSrc) return null;
+                          return (
+                            <img
+                              key={el.id}
+                              src={imgSrc}
+                              alt="Elemento"
+                              style={{ ...baseStyle, objectFit: 'contain' }}
+                            />
+                          );
+                        }
+                        return (
+                          <div
+                            key={el.id}
+                            style={{
+                              ...baseStyle,
+                              fontSize: `${Math.max(7, Math.round(Number(el.fontSize || 14) * 0.65))}px`,
+                              color: el.cor || '#111827',
+                              fontWeight: el.negrito ? 'bold' : 'normal',
+                              fontStyle: el.italico ? 'italic' : 'normal',
+                              textAlign: el.alinhamento || 'left',
+                            }}
+                          >
+                            {substituir(el.texto || '')}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -4149,10 +4170,33 @@ export default function ConsagracaoPage() {
                       .replace(/\{consagracao_curso_periodo\}/g, episcopadoPeriodo)
                       .replace(/\{consagracao_certificado_data\}/g, episcopadoDataEmissao);
                   for (const el of tpl.elementos || []) {
-                    if (el.tipo === 'texto' && el.texto) {
+                    const xMm = (Number(el.x || 0) / 840) * 297;
+                    const yMm = (Number(el.y || 0) / 595) * 210;
+                    const wMm = (Number(el.largura || 200) / 840) * 297;
+                    const hMm = (Number(el.altura || 60) / 595) * 210;
+
+                    if (el.tipo === 'imagem') {
+                      const imgSrc = el.imagemUrl || el.url || el.src;
+                      if (imgSrc) {
+                        try {
+                          const rImg = await fetch(imgSrc);
+                          const bImg = await rImg.blob();
+                          const b64Img = await new Promise<string>(r => {
+                            const rd = new FileReader();
+                            rd.onloadend = () => r(String(rd.result || ''));
+                            rd.readAsDataURL(bImg);
+                          });
+                          if (b64Img) doc.addImage(b64Img, 'PNG', xMm, yMm, wMm, hMm);
+                        } catch {
+                          // ignora falha de CORS na imagem
+                        }
+                      }
+                    } else if (el.tipo === 'texto' && el.texto) {
                       doc.setFont('helvetica', el.negrito ? 'bold' : 'normal');
                       doc.setFontSize(Number(el.fontSize || 14));
-                      doc.text(substituir(el.texto), (Number(el.x || 0) / 840) * 297, (Number(el.y || 0) / 595) * 210);
+                      const align = (el.alinhamento || 'left') as 'left' | 'center' | 'right';
+                      const drawX = align === 'center' ? xMm + wMm / 2 : align === 'right' ? xMm + wMm : xMm;
+                      doc.text(substituir(el.texto), drawX, yMm + 4, { align });
                     }
                   }
                   window.open(URL.createObjectURL(doc.output('blob')), '_blank');

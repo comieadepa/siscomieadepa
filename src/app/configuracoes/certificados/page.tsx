@@ -655,8 +655,16 @@ export default function ConfiguracoesCertificadosPage() {
                       <input
                         type="number"
                         className="mt-1 w-full border rounded px-2 py-1 text-xs"
-                        value={elementoSelecionado.fontSize || 16}
-                        onChange={(e) => updateEl(elementoSelecionado.id, { fontSize: Number(e.target.value) })}
+                        value={elementoSelecionado.fontSize ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          updateEl(elementoSelecionado.id, { fontSize: raw === '' ? undefined : Math.max(1, Number(raw)) });
+                        }}
+                        onBlur={(e) => {
+                          if (!e.target.value || Number(e.target.value) < 6) {
+                            updateEl(elementoSelecionado.id, { fontSize: 16 });
+                          }
+                        }}
                       />
                     </div>
                     <div>
