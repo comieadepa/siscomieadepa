@@ -3174,14 +3174,26 @@ export default function ConsagracaoPage() {
                                         if (res.ok) {
                                           const json = await res.json();
                                           const rawList = json?.templates || json?.data || (Array.isArray(json) ? json : []);
-                                          const list = rawList.map((t: any) => ({
-                                            ...(t.template_data || {}),
-                                            ...t,
-                                            id: t.id,
-                                            nome: t.name || t.nome || t.template_data?.nome || 'Modelo',
-                                            elementos: t.elementos || t.template_data?.elementos || [],
-                                            backgroundUrl: t.backgroundUrl || t.template_data?.backgroundUrl || t.preview_url || '',
-                                          }));
+                                          const list = rawList.map((t: any) => {
+                                            const td = typeof t.template_data === 'string'
+                                              ? (() => { try { return JSON.parse(t.template_data); } catch { return {}; } })()
+                                              : (t.template_data || {});
+                                            const els = Array.isArray(t.elementos) && t.elementos.length > 0
+                                              ? t.elementos
+                                              : (Array.isArray(td?.elementos) ? td.elementos : []);
+                                            const bg = (t.backgroundUrl && String(t.backgroundUrl).trim())
+                                              || (td?.backgroundUrl && String(td.backgroundUrl).trim())
+                                              || t.preview_url
+                                              || '';
+                                            return {
+                                              ...td,
+                                              ...t,
+                                              id: t.id,
+                                              nome: t.name || t.nome || td?.nome || 'Modelo',
+                                              elementos: els,
+                                              backgroundUrl: bg,
+                                            };
+                                          });
                                           setEpiscopadoTemplates(list);
                                           const curso = list.find((t: any) => String(t.nome || '').toUpperCase().includes('CURSO EPISCOPADO'));
                                           if (curso) setEpiscopadoTemplateId(curso.id);
