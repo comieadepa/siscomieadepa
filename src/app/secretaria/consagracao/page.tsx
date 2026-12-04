@@ -177,6 +177,8 @@ export default function ConsagracaoPage() {
   const [csvErro, setCsvErro] = useState('');
   const [certificadoEpiscopadoReg, setCertificadoEpiscopadoReg] = useState<any | null>(null);
   const [episcopadoTemplates, setEpiscopadoTemplates] = useState<any[]>([]);
+  const [emitindoCertId, setEmitindoCertId] = useState<string | null>(null);
+  const episcopadoImgCacheRef = useRef<Record<string, string>>({});
   const [episcopadoTemplateId, setEpiscopadoTemplateId] = useState<string>('');
   const [episcopadoModoCasal, setEpiscopadoModoCasal] = useState<boolean>(false);
   const [episcopadoPeriodo, setEpiscopadoPeriodo] = useState<string>('setembro de 2025');
@@ -3164,17 +3166,19 @@ export default function ConsagracaoPage() {
                               </div>
                               <div className="relative group">
                                 <button
-                                  className="px-2 py-1 bg-amber-50 text-amber-700 rounded hover:bg-amber-100 transition text-xs font-semibold inline-flex items-center justify-center"
+                                  className="px-2 py-1 bg-amber-50 text-amber-700 rounded hover:bg-amber-100 transition text-xs font-semibold inline-flex items-center justify-center disabled:opacity-50"
+                                  disabled={emitindoCertId === reg.id}
                                   onClick={async () => {
-                                    setCertificadoEpiscopadoReg(reg);
-                                    setEpiscopadoModoCasal(Boolean(reg.nome_conjuge || reg.nome_esposa || reg.esposa));
-                                    if (episcopadoTemplates.length === 0) {
-                                      try {
+                                    if (emitindoCertId) return;
+                                    setEmitindoCertId(reg.id);
+                                    try {
+                                      let list = episcopadoTemplates;
+                                      if (list.length === 0) {
                                         const res = await authenticatedFetch('/api/v1/secretaria/certificados-templates');
                                         if (res.ok) {
                                           const json = await res.json();
                                           const rawList = json?.templates || json?.data || (Array.isArray(json) ? json : []);
-                                          const list = rawList.map((t: any) => {
+                                          list = rawList.map((t: any) => {
                                             const td = typeof t.template_data === 'string'
                                               ? (() => { try { return JSON.parse(t.template_data); } catch { return {}; } })()
                                               : (t.template_data || {});
@@ -3195,19 +3199,101 @@ export default function ConsagracaoPage() {
                                             };
                                           });
                                           setEpiscopadoTemplates(list);
-                                          const curso = list.find((t: any) => String(t.nome || '').toUpperCase().includes('CURSO EPISCOPADO'));
-                                          if (curso) setEpiscopadoTemplateId(curso.id);
-                                          else if (list[0]) setEpiscopadoTemplateId(list[0].id);
                                         }
-                                      } catch {
-                                        // fallback silencioso
                                       }
+                                      const tpl = list.find((t: any) => String(t.nome || '').toUpperCase().includes('CURSO EPISCOPADO')) || list[0];
+                                      if (!tpl) return;
+
+                                      const loadImgB64 = async (src: string) => {
+                                        if (src.startsWith('data:image/')) return src;
+                                        if (episcopadoImgCacheRef.current[src]) return episcopadoImgCacheRef.current[src];
+                                        const r = await fetch(src);
+                                        if (!r.ok) return '';
+                                        const b = await r.blob();
+                                        const b64 = await new Promise<string>(resolve => {
+                                          const rd = new FileReader();
+                                          rd.onloadend = () => resolve(String(rd.result || ''));
+                                          rd.readAsDataURL(b);
+                                        });
+                                        if (b64) episcopadoImgCacheRef.current[src] = b64;
+                                        return b64;
+                                      };
+
+                                      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                                      if (tpl.backgroundUrl) {
+                                        try {
+                                          const b64Bg = await loadImgB64(tpl.backgroundUrl);
+                                          if (b64Bg) {
+                                            const fmtBg = b64Bg.includes('image/jpeg') ? 'JPEG' : 'PNG';
+                                            doc.addImage(b64Bg, fmtBg, 0, 0, 297, 210);
+                                          }
+                                        } catch {
+                                          // segue sem fundo se bloqueado
+                                        }
+                                      }
+
+                                      const nomeCand = reg.nome_completo || reg.nome || '';
+                                      const nomeEsp = reg.nome_conjuge || reg.nome_esposa || reg.esposa || '';
+                                      const substituir = (txt: string) =>
+                                        String(txt || '')
+                                          .replace(/\{consagracao_nome\}/g, nomeCand)
+                                          .replace(/\{consagracao_esposa\}/g, nomeEsp)
+                                          .replace(/\{consagracao_processo\}/g, reg.numero_processo || reg.processo || '')
+                                          .replace(/\{consagracao_categoria\}/g, reg.cargo_pretendido || reg.categoria || '')
+                                          .replace(/\{consagracao_igreja\}/g, reg.igreja_nome || reg.igreja || '')
+                                          .replace(/\{consagracao_campo\}/g, reg.campo_nome || reg.campo || '')
+                                          .replace(/\{consagracao_regiao\}/g, reg.regiao_nome || reg.regiao || '')
+                                          .replace(/\{consagracao_supervisao\}/g, reg.supervisao_nome || reg.supervisao || '')
+                                          .replace(/\{consagracao_curso_periodo\}/g, episcopadoPeriodo)
+                                          .replace(/\{consagracao_certificado_data\}/g, episcopadoDataEmissao);
+
+                                      for (const el of tpl.elementos || []) {
+                                        const xMm = (Number(el.x || 0) / 840) * 297;
+                                        const yMm = (Number(el.y || 0) / 595) * 210;
+                                        const wMm = (Number(el.largura || 200) / 840) * 297;
+                                        const hMm = (Number(el.altura || 60) / 595) * 210;
+
+                                        if (el.tipo === 'imagem') {
+                                          const imgSrc = el.imagemUrl || el.url || el.src;
+                                          if (imgSrc) {
+                                            try {
+                                              const b64Img = await loadImgB64(imgSrc);
+                                              if (b64Img) {
+                                                const fmt = b64Img.includes('image/jpeg') ? 'JPEG' : 'PNG';
+                                                doc.addImage(b64Img, fmt, xMm, yMm, wMm, hMm);
+                                              }
+                                            } catch {
+                                              // ignora falha de CORS
+                                            }
+                                          }
+                                        } else if (el.tipo === 'texto' && el.texto) {
+                                          const fontPt = Number(el.fontSize || 16);
+                                          doc.setFont('helvetica', el.negrito ? 'bold' : 'normal');
+                                          doc.setFontSize(fontPt);
+                                          const hex = String(el.cor || '#111827').replace('#', '');
+                                          if (hex.length === 6) {
+                                            doc.setTextColor(
+                                              parseInt(hex.slice(0, 2), 16),
+                                              parseInt(hex.slice(2, 4), 16),
+                                              parseInt(hex.slice(4, 6), 16)
+                                            );
+                                          } else {
+                                            doc.setTextColor(17, 24, 39);
+                                          }
+                                          const align = (el.alinhamento || 'left') as 'left' | 'center' | 'right';
+                                          const drawX = align === 'center' ? xMm + wMm / 2 : align === 'right' ? xMm + wMm : xMm;
+                                          doc.text(substituir(el.texto), drawX, yMm + hMm / 2 + fontPt * 0.12, { align });
+                                        }
+                                      }
+                                      window.open(URL.createObjectURL(doc.output('blob')), '_blank');
+                                    } finally {
+                                      setEmitindoCertId(null);
                                     }
                                   }}
                                   title="Certificado do Curso de Episcopado"
                                   aria-label="Certificado do Curso de Episcopado"
                                 >
-                                  <Award className="w-3.5 h-3.5" />
+                                  {emitindoCertId === reg.id ? <span className="text-[11px]">⏳</span> : <Award className="w-3.5 h-3.5" />}
                                 </button>
                                 <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-[10px] font-medium text-white opacity-0 group-hover:opacity-100 transition z-10">
                                   Certificado do Curso de Episcopado
