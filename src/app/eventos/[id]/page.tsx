@@ -19,7 +19,7 @@ import { normalizePayloadUppercase } from '@/lib/text';
 import { authenticatedFetch } from '@/lib/api-client';
 import { EtiquetaPreviewDepartamento, EtiquetaPreviewAGO } from '@/components/EtiquetaLabels';
 import type { EtiquetaInscricaoAGO } from '@/components/EtiquetaLabels';
-import { Pencil, KeyRound, Mail, PowerOff, Power, Trash2, DollarSign, Eye, Link } from 'lucide-react';
+import { Pencil, KeyRound, Mail, PowerOff, Power, Trash2, DollarSign, Eye, Link, FileSpreadsheet } from 'lucide-react';
 import TabHospedagem    from './TabHospedagem';
 import TabBackup        from './TabBackup';
 import TabProgramacao   from './TabProgramacao';
@@ -1994,6 +1994,42 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
     setFiltroEquipe('');
   }
 
+  function exportarCsvLista() {
+    const csvCell = (val: unknown) => {
+      const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+      return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const ordenados = [...filtrados].sort((a, b) =>
+      (a.nome_inscrito || '').localeCompare(b.nome_inscrito || '', 'pt-BR')
+    );
+    const cabecalho = ['NOME COMPLETO', 'MATRÍCULA', 'SUPERVISÃO', 'CAMPO', 'CATEGORIA MINISTERIAL'];
+    const linhas = ordenados.map(i => {
+      const enr = quorumMinisterial?.por_inscricao?.[i.id];
+      const matricula = (i as unknown as { ministro_snapshot?: { matricula?: string | null } | null }).ministro_snapshot?.matricula ?? '';
+      const categoria = enr?.categoria_ministerial_oficial ?? i.tipo_inscricao ?? '—';
+      return [
+        csvCell(i.nome_inscrito),
+        csvCell(matricula),
+        csvCell(nomeSup(i.supervisao_id)),
+        csvCell(nomeCampo(i.campo_id)),
+        csvCell(categoria),
+      ].join(';');
+    });
+    const conteudo = '\uFEFF' + [cabecalho.join(';'), ...linhas].join('\r\n');
+    const blob = new Blob([conteudo], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const sufixo = isCategoriaMinisterialAtiva
+      ? categoriaMinisterialAtiva.toLowerCase().replace(/\s+/g, '_')
+      : 'inscritos';
+    a.href = url;
+    a.download = `${(evento.nome || 'evento').replace(/[^a-zA-Z0-9_-]+/g, '_')}_${sufixo}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
   function imprimirLista() {
     const cargoLabel = categoriaMinisterialAtiva
       ? ` — Quórum Oficial: ${categoriaMinisterialAtiva}`
@@ -2385,6 +2421,11 @@ function TabInscritos({ inscricoes, quorumMinisterial, loading, supervisoes, cam
               <button type="button" onClick={limparFiltros}
                 className="flex-1 sm:flex-initial px-4 py-2 text-sm rounded-lg border border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100 transition">
                 Limpar
+              </button>
+              <button type="button" onClick={exportarCsvLista}
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition whitespace-nowrap">
+                <FileSpreadsheet className="w-4 h-4" />
+                Exportar CSV
               </button>
               <button type="button" onClick={imprimirLista}
                 className="flex-1 sm:flex-initial px-4 py-2 text-sm rounded-lg bg-[#123b63] text-white font-semibold hover:bg-[#0f2a45] transition whitespace-nowrap">

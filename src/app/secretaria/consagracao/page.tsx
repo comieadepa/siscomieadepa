@@ -2963,11 +2963,12 @@ export default function ConsagracaoPage() {
                     )
                   );
                   const linhas = [
-                    'NOME DO CANDIDATO;NATURALIDADE',
+                    'NOME DO CANDIDATO;NATURALIDADE;CATEGORIA',
                     ...ordenados.map((r) => {
                       const nome = String(r.nome_completo || r.nome || '').trim();
                       const nat = String(r.naturalidade || '').trim();
-                      return `${esc(nome)};${esc(nat)}`;
+                      const cat = String(r.categoria || r.cargo_pretendido || '').trim();
+                      return `${esc(nome)};${esc(nat)};${esc(cat)}`;
                     }),
                   ];
                   const csv = '\uFEFF' + linhas.join('\r\n');
