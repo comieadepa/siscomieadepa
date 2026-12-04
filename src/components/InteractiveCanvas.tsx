@@ -664,7 +664,7 @@ export default function InteractiveCanvas<T extends ElementoCartao = ElementoCar
                 height: `${alturaCanvas}px`,
                 backgroundColor: '#fff',
                 backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : 'none',
-                backgroundSize: 'cover',
+                backgroundSize: 'contain',
                 backgroundPosition: 'center',
                 backgroundRepeat: 'no-repeat',
                 border: 'none',
