@@ -16,7 +16,7 @@ import type { Member } from '@/types/supabase';
 import DocumentosMinistro from '@/components/DocumentosMinistro';
 import LoadingTransition from '@/components/LoadingTransition';
 import jsPDF from 'jspdf';
-import { Award } from 'lucide-react';
+import { Award, FileSpreadsheet } from 'lucide-react';
 
 interface SimpleOption {
   id: string;
@@ -2947,6 +2947,44 @@ export default function ConsagracaoPage() {
                 className="px-4 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-700 text-sm font-semibold rounded-lg transition"
               >
                 Limpar
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const esc = (v: string) => {
+                    const s = String(v ?? '');
+                    return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                  };
+                  const ordenados = [...registrosFiltrados].sort((a, b) =>
+                    String(a.nome_completo || a.nome || '').localeCompare(
+                      String(b.nome_completo || b.nome || ''),
+                      'pt-BR'
+                    )
+                  );
+                  const linhas = [
+                    'NOME DO CANDIDATO;NATURALIDADE',
+                    ...ordenados.map((r) => {
+                      const nome = String(r.nome_completo || r.nome || '').trim();
+                      const nat = String(r.naturalidade || '').trim();
+                      return `${esc(nome)};${esc(nat)}`;
+                    }),
+                  ];
+                  const csv = '\uFEFF' + linhas.join('\r\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'candidatos_consagracao.csv';
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(url);
+                }}
+                className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition inline-flex items-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Exportar CSV</span>
               </button>
 
               <button
