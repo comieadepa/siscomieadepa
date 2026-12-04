@@ -98,6 +98,29 @@ export interface DashboardExecutivoData {
     total_isentos: number;
     total_pendentes: number;
     formas_pagamento: Array<{ forma: string; count: number; total: number }>;
+    consolidado_detalhado?: {
+      asaas: {
+        pix_online: { count: number; total: number };
+        pix_balcao: { count: number; total: number };
+        cartao_online: { count: number; total: number };
+        subtotal: { count: number; total: number };
+      };
+      balcao: {
+        pix_caixa: { count: number; total: number };
+        cartao_maquineta: { count: number; total: number };
+        cartao_debito: { count: number; total: number };
+        dinheiro: { count: number; total: number };
+        subtotal: { count: number; total: number };
+      };
+      sem_vinculo: {
+        pix_online: { count: number; total: number };
+        pix_balcao: { count: number; total: number };
+        cartao_balcao: { count: number; total: number };
+        dinheiro_balcao: { count: number; total: number };
+        lotes_demais: { count: number; total: number };
+        subtotal: { count: number; total: number };
+      };
+    };
   };
   por_categoria: Array<{
     categoria: string;
@@ -937,7 +960,118 @@ function renderizarFinanceiro(doc: jsPDF, data: DashboardExecutivoData, startY: 
 
   y = desenharKpiGrid(doc, y, kpisFin);
 
-  if (data.financeiro?.formas_pagamento && data.financeiro.formas_pagamento.length > 0) {
+  const det = data.financeiro?.consolidado_detalhado;
+  if (det) {
+    const kpisOrigem: KpiItem[] = [
+      {
+        label: 'Arrecadação ASAAS',
+        value: fmtMoeda(det.asaas.subtotal.total),
+        sub: `${fmtNum(det.asaas.subtotal.count)} liquidações online/gateway`,
+      },
+      {
+        label: 'Arrecadação Balcão',
+        value: fmtMoeda(det.balcao.subtotal.total),
+        sub: `${fmtNum(det.balcao.subtotal.count)} recebimentos em caixa`,
+      },
+      {
+        label: 'Sem Vínculo Comprovado',
+        value: fmtMoeda(det.sem_vinculo.subtotal.total),
+        sub: `${fmtNum(det.sem_vinculo.subtotal.count)} registros sem ID ASAAS/caixa`,
+      },
+    ];
+    y = desenharKpiGrid(doc, y, kpisOrigem);
+
+    const fmtPerc = (v: number) => (totalArrecadado > 0 ? ((v / totalArrecadado) * 100).toFixed(2) + '%' : '—');
+    const rowItem = (label: string, item: { count: number; total: number }) => [
+      label,
+      fmtNum(item.count),
+      fmtMoeda(item.total),
+      fmtPerc(item.total),
+    ];
+
+    const headerRows = new Set<number>();
+    const subtotalRows = new Set<number>();
+    const bodyDet: string[][] = [];
+
+    const pushGroup = (titulo: string, itens: Array<[string, { count: number; total: number }]>, subLabel: string, subItem: { count: number; total: number }) => {
+      headerRows.add(bodyDet.length);
+      bodyDet.push([titulo, '', '', '']);
+      for (const [lbl, it] of itens) {
+        bodyDet.push(rowItem(lbl, it));
+      }
+      subtotalRows.add(bodyDet.length);
+      bodyDet.push(rowItem(subLabel, subItem));
+    };
+
+    pushGroup(
+      '1. ARRECADAÇÃO VIA ASAAS',
+      [
+        ['PIX ASAAS — inscrição online', det.asaas.pix_online],
+        ['PIX ASAAS — inscrição no balcão', det.asaas.pix_balcao],
+        ['Cartão de crédito online ASAAS', det.asaas.cartao_online],
+      ],
+      'Subtotal ASAAS',
+      det.asaas.subtotal,
+    );
+
+    pushGroup(
+      '2. ARRECADAÇÃO PRESENCIAL — BALCÃO',
+      [
+        ['PIX vinculado ao caixa', det.balcao.pix_caixa],
+        ['Cartão via maquineta', det.balcao.cartao_maquineta],
+        ['Cartão de débito', det.balcao.cartao_debito],
+        ['Dinheiro em espécie', det.balcao.dinheiro],
+      ],
+      'Subtotal Balcão',
+      det.balcao.subtotal,
+    );
+
+    pushGroup(
+      '3. ARRECADAÇÃO SEM VÍNCULO FINANCEIRO COMPROVADO',
+      [
+        ['PIX online sem vínculo', det.sem_vinculo.pix_online],
+        ['PIX balcão sem vínculo', det.sem_vinculo.pix_balcao],
+        ['Cartão balcão sem vínculo', det.sem_vinculo.cartao_balcao],
+        ['Dinheiro balcão sem vínculo', det.sem_vinculo.dinheiro_balcao],
+        ['Lotes e demais registros sem identificação financeira', det.sem_vinculo.lotes_demais],
+      ],
+      'Subtotal sem vínculo comprovado',
+      det.sem_vinculo.subtotal,
+    );
+
+    bodyDet.push(['TOTAL GERAL ARRECADADO', fmtNum(totalPagos), fmtMoeda(totalArrecadado), '100.00%']);
+
+    autoTable(doc, {
+      startY: y,
+      head: [['Meio de Pagamento / Modalidade', 'Quantidade', 'Valor Total Arrecadado', '% da Receita']],
+      body: bodyDet,
+      theme: 'grid',
+      styles: { fontSize: 7, cellPadding: 1.6, textColor: SLATE_DARK },
+      headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 82 },
+        1: { cellWidth: 28, halign: 'right' },
+        2: { cellWidth: 42, halign: 'right' },
+        3: { cellWidth: 30, halign: 'right' },
+      },
+      didParseCell: (dataCell) => {
+        const idx = dataCell.row.index;
+        if (headerRows.has(idx)) {
+          dataCell.cell.styles.fontStyle = 'bold';
+          dataCell.cell.styles.fillColor = [239, 246, 255];
+          dataCell.cell.styles.textColor = NAVY_COLOR;
+        } else if (subtotalRows.has(idx)) {
+          dataCell.cell.styles.fontStyle = 'bold';
+          dataCell.cell.styles.fillColor = [241, 245, 249];
+        } else if (idx === bodyDet.length - 1) {
+          dataCell.cell.styles.fontStyle = 'bold';
+          dataCell.cell.styles.fillColor = [220, 252, 231];
+          dataCell.cell.styles.textColor = [22, 101, 52];
+        }
+      },
+    });
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5;
+  } else if (data.financeiro?.formas_pagamento && data.financeiro.formas_pagamento.length > 0) {
     const bodyFormas = data.financeiro.formas_pagamento.map(f => {
       const perc = totalArrecadado > 0 ? ((f.total / totalArrecadado) * 100).toFixed(1) + '%' : '—';
       const labelForma = {
