@@ -3176,8 +3176,11 @@ export default function ConsagracaoPage() {
                                           const rawList = json?.templates || json?.data || (Array.isArray(json) ? json : []);
                                           const list = rawList.map((t: any) => ({
                                             ...(t.template_data || {}),
+                                            ...t,
                                             id: t.id,
                                             nome: t.name || t.nome || t.template_data?.nome || 'Modelo',
+                                            elementos: t.elementos || t.template_data?.elementos || [],
+                                            backgroundUrl: t.backgroundUrl || t.template_data?.backgroundUrl || t.preview_url || '',
                                           }));
                                           setEpiscopadoTemplates(list);
                                           const curso = list.find((t: any) => String(t.nome || '').toUpperCase().includes('CURSO EPISCOPADO'));
