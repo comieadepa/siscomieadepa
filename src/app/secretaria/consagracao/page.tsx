@@ -393,38 +393,41 @@ export default function ConsagracaoPage() {
 
   const loadInitialData = async () => {
     setLoadingData(true);
+    try {
+      const orgNomes = await loadOrgNomenclaturasFromSupabaseOrMigrate(supabase, { syncLocalStorage: false });
+      setNomenclaturas(orgNomes);
 
-    const orgNomes = await loadOrgNomenclaturasFromSupabaseOrMigrate(supabase, { syncLocalStorage: false });
-    setNomenclaturas(orgNomes);
+      const [estruturaRes, registrosRes] = await Promise.all([
+        authenticatedFetch('/api/v1/secretaria/estrutura'),
+        authenticatedFetch('/api/v1/secretaria/consagracao')
+      ]);
 
-    const [estruturaRes, registrosRes] = await Promise.all([
-      authenticatedFetch('/api/v1/secretaria/estrutura'),
-      authenticatedFetch('/api/v1/secretaria/consagracao')
-    ]);
-
-    if (estruturaRes.ok) {
-      const estruturaJson = await estruturaRes.json().catch(() => null as any);
-      setSupervisoes((estruturaJson?.supervisoes as SimpleOption[]) || []);
-      setCampos((estruturaJson?.campos as SimpleOption[]) || []);
-      setCongregacoes((estruturaJson?.congregacoes as SimpleOption[]) || []);
-    }
-
-    if (!registrosRes.ok) {
-      const payload = await registrosRes.json().catch(() => null as any);
-      if (isConsagracaoTableMissing(payload?.error)) {
-        setConsagracaoModuleReady(false);
-        setStatusMensagem('Módulo Consagração indisponível: tabela public.consagracao_registros não encontrada. Aplique as migrations de Consagração no Supabase.');
-        setRegistros([]);
+      if (estruturaRes.ok) {
+        const estruturaJson = await estruturaRes.json().catch(() => null as any);
+        setSupervisoes((estruturaJson?.supervisoes as SimpleOption[]) || []);
+        setCampos((estruturaJson?.campos as SimpleOption[]) || []);
+        setCongregacoes((estruturaJson?.congregacoes as SimpleOption[]) || []);
       }
-    } else {
-      const payload = await registrosRes.json().catch(() => null as any);
-      setConsagracaoModuleReady(true);
-      const rows = (payload?.data as any[]) || [];
-      setRegistros(rows);
-      void loadDocumentosStatus(rows);
-    }
 
-    setLoadingData(false);
+      if (!registrosRes.ok) {
+        const payload = await registrosRes.json().catch(() => null as any);
+        if (isConsagracaoTableMissing(payload?.error)) {
+          setConsagracaoModuleReady(false);
+          setStatusMensagem('Módulo Consagração indisponível: tabela public.consagracao_registros não encontrada. Aplique as migrations de Consagração no Supabase.');
+          setRegistros([]);
+        }
+      } else {
+        const payload = await registrosRes.json().catch(() => null as any);
+        setConsagracaoModuleReady(true);
+        const rows = (payload?.data as any[]) || [];
+        setRegistros(rows);
+        void loadDocumentosStatus(rows);
+      }
+    } catch (err) {
+      console.error('[consagracao] erro ao carregar dados iniciais:', err);
+    } finally {
+      setLoadingData(false);
+    }
   };
 
   const loadDocumentosStatus = async (rows: any[]) => {
@@ -3170,7 +3173,12 @@ export default function ConsagracaoPage() {
                                         const res = await authenticatedFetch('/api/v1/secretaria/certificados-templates');
                                         if (res.ok) {
                                           const json = await res.json();
-                                          const list = json?.templates || json?.data || (Array.isArray(json) ? json : []);
+                                          const rawList = json?.templates || json?.data || (Array.isArray(json) ? json : []);
+                                          const list = rawList.map((t: any) => ({
+                                            ...(t.template_data || {}),
+                                            id: t.id,
+                                            nome: t.name || t.nome || t.template_data?.nome || 'Modelo',
+                                          }));
                                           setEpiscopadoTemplates(list);
                                           const curso = list.find((t: any) => String(t.nome || '').toUpperCase().includes('CURSO EPISCOPADO'));
                                           if (curso) setEpiscopadoTemplateId(curso.id);
@@ -4179,24 +4187,42 @@ export default function ConsagracaoPage() {
                       const imgSrc = el.imagemUrl || el.url || el.src;
                       if (imgSrc) {
                         try {
-                          const rImg = await fetch(imgSrc);
-                          const bImg = await rImg.blob();
-                          const b64Img = await new Promise<string>(r => {
-                            const rd = new FileReader();
-                            rd.onloadend = () => r(String(rd.result || ''));
-                            rd.readAsDataURL(bImg);
-                          });
-                          if (b64Img) doc.addImage(b64Img, 'PNG', xMm, yMm, wMm, hMm);
-                        } catch {
-                          // ignora falha de CORS na imagem
+                          let b64Img = imgSrc;
+                          if (!String(imgSrc).startsWith('data:image/')) {
+                            const rImg = await fetch(imgSrc);
+                            if (!rImg.ok) throw new Error(`Falha ao carregar imagem (${rImg.status})`);
+                            const bImg = await rImg.blob();
+                            b64Img = await new Promise<string>(r => {
+                              const rd = new FileReader();
+                              rd.onloadend = () => r(String(rd.result || ''));
+                              rd.readAsDataURL(bImg);
+                            });
+                          }
+                          if (b64Img) {
+                            const fmt = String(b64Img).includes('image/jpeg') ? 'JPEG' : 'PNG';
+                            doc.addImage(b64Img, fmt, xMm, yMm, wMm, hMm);
+                          }
+                        } catch (err) {
+                          console.error('[EPISCOPADO PDF] Erro ao carregar elemento de imagem:', err);
                         }
                       }
                     } else if (el.tipo === 'texto' && el.texto) {
+                      const fontPt = Number(el.fontSize || 16) * 0.75;
                       doc.setFont('helvetica', el.negrito ? 'bold' : 'normal');
-                      doc.setFontSize(Number(el.fontSize || 14));
+                      doc.setFontSize(fontPt);
+                      const hex = String(el.cor || '#111827').replace('#', '');
+                      if (hex.length === 6) {
+                        doc.setTextColor(
+                          parseInt(hex.slice(0, 2), 16),
+                          parseInt(hex.slice(2, 4), 16),
+                          parseInt(hex.slice(4, 6), 16)
+                        );
+                      } else {
+                        doc.setTextColor(17, 24, 39);
+                      }
                       const align = (el.alinhamento || 'left') as 'left' | 'center' | 'right';
                       const drawX = align === 'center' ? xMm + wMm / 2 : align === 'right' ? xMm + wMm : xMm;
-                      doc.text(substituir(el.texto), drawX, yMm + 4, { align });
+                      doc.text(substituir(el.texto), drawX, yMm + fontPt * 0.3527 + 1.2, { align });
                     }
                   }
                   window.open(URL.createObjectURL(doc.output('blob')), '_blank');
