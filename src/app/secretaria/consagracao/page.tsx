@@ -3273,6 +3273,13 @@ export default function ConsagracaoPage() {
 
                                       const nomeCand = reg.nome_completo || reg.nome || '';
                                       const nomeEsp = reg.nome_conjuge || reg.nome_esposa || reg.esposa || '';
+                                      const dataAtualBelem = (() => {
+                                        const d = new Date();
+                                        const dia = Number(d.toLocaleDateString('en-US', { day: 'numeric', timeZone: 'America/Belem' }));
+                                        const mes = d.toLocaleDateString('pt-BR', { month: 'long', timeZone: 'America/Belem' }).toLowerCase();
+                                        const ano = d.toLocaleDateString('en-US', { year: 'numeric', timeZone: 'America/Belem' });
+                                        return `Belém - PA, ${dia} de ${mes} de ${ano}.`;
+                                      })();
                                       const substituir = (txt: string) =>
                                         String(txt || '')
                                           .replace(/\{consagracao_nome\}/g, nomeCand)
@@ -3284,7 +3291,8 @@ export default function ConsagracaoPage() {
                                           .replace(/\{consagracao_regiao\}/g, reg.regiao_nome || reg.regiao || '')
                                           .replace(/\{consagracao_supervisao\}/g, reg.supervisao_nome || reg.supervisao || '')
                                           .replace(/\{consagracao_curso_periodo\}/g, episcopadoPeriodo)
-                                          .replace(/\{consagracao_certificado_data\}/g, episcopadoDataEmissao);
+                                          .replace(/\{consagracao_certificado_data\}/g, episcopadoDataEmissao)
+                                          .replace(/\{data_atual\}/g, dataAtualBelem);
 
                                       for (const el of tpl.elementos || []) {
                                         const xMm = (Number(el.x || 0) / 840) * 297;
