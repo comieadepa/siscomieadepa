@@ -4132,6 +4132,9 @@ export default function ConsagracaoPage() {
                             key={el.id}
                             style={{
                               ...baseStyle,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: el.alinhamento === 'center' ? 'center' : el.alinhamento === 'right' ? 'flex-end' : 'flex-start',
                               fontSize: `${Math.max(7, Math.round(Number(el.fontSize || 14) * 0.65))}px`,
                               color: el.cor || '#111827',
                               fontWeight: el.negrito ? 'bold' : 'normal',
@@ -4237,7 +4240,7 @@ export default function ConsagracaoPage() {
                       }
                       const align = (el.alinhamento || 'left') as 'left' | 'center' | 'right';
                       const drawX = align === 'center' ? xMm + wMm / 2 : align === 'right' ? xMm + wMm : xMm;
-                      doc.text(substituir(el.texto), drawX, yMm + fontPt * 0.3527 + 1.2, { align });
+                      doc.text(substituir(el.texto), drawX, yMm + hMm / 2 + fontPt * 0.12, { align });
                     }
                   }
                   window.open(URL.createObjectURL(doc.output('blob')), '_blank');
