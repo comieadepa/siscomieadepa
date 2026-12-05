@@ -5,6 +5,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { LOGO_COMIEADEPA_BASE64 } from './logos-base64';
+import type { ArrecadacaoPorTipoResumo } from '@/lib/eventos/consolidado-financeiro';
 
 export type TipoRelatorioExecutivo =
   | 'completo'
@@ -121,6 +122,7 @@ export interface DashboardExecutivoData {
         subtotal: { count: number; total: number };
       };
     };
+    arrecadacao_por_tipo?: ArrecadacaoPorTipoResumo;
   };
   por_categoria: Array<{
     categoria: string;
@@ -943,7 +945,12 @@ function renderizarHospedagem(doc: jsPDF, data: DashboardExecutivoData, startY: 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SEÇÃO: FINANCEIRO & ARRECADAÇÃO
 // ═══════════════════════════════════════════════════════════════════════════════
-function renderizarFinanceiro(doc: jsPDF, data: DashboardExecutivoData, startY: number): number {
+function renderizarFinanceiro(
+  doc: jsPDF,
+  data: DashboardExecutivoData,
+  startY: number,
+  tituloCabecalho?: string
+): number {
   let y = desenharTituloSecao(doc, startY, '6. DEMONSTRATIVO FINANCEIRO E ARRECADAÇÃO', 'Consolidação de receitas de inscrições e meios de liquidação homologados.');
 
   const totalArrecadado = data.financeiro?.total_arrecadado ?? 0;
@@ -1117,6 +1124,109 @@ function renderizarFinanceiro(doc: jsPDF, data: DashboardExecutivoData, startY: 
     y = tFin.finalY + 3;
   }
 
+  // ── SUBSEÇÃO: ARRECADAÇÃO POR TIPO DE INSCRIÇÃO ──────────────────────────
+  const porTipo = data.financeiro?.arrecadacao_por_tipo;
+  if (porTipo && porTipo.categorias.length > 0) {
+    if (y > 175) {
+      doc.addPage();
+      desenharCabecalhoOficial(
+        doc,
+        data,
+        tituloCabecalho || 'Relatório Temático — Demonstrativo Financeiro e Arrecadação'
+      );
+      y = 49;
+    }
+
+    y = desenharTituloSecao(
+      doc,
+      y,
+      '6.1 ARRECADAÇÃO POR TIPO DE INSCRIÇÃO',
+      'Distribuição integral das receitas individuais e de lotes liquidados por categoria, sem duplicidades ou rateios arbitrários.'
+    );
+
+    const bodyTipos: string[][] = porTipo.categorias.map(c => [
+      c.tipo_inscricao,
+      fmtNum(c.total_pagas),
+      fmtMoeda(c.arrecadacao_individual),
+      fmtMoeda(c.arrecadacao_lotes),
+      fmtMoeda(c.arrecadacao_total),
+      `${c.percentual.toFixed(2)}%`,
+    ]);
+
+    let saldoNaoIndRowIdx = -1;
+    if (porTipo.saldo_lotes_nao_individualizado > 0) {
+      saldoNaoIndRowIdx = bodyTipos.length;
+      const percSaldo = totalArrecadado > 0
+        ? ((porTipo.saldo_lotes_nao_individualizado / totalArrecadado) * 100).toFixed(2) + '%'
+        : '0.00%';
+      bodyTipos.push([
+        `Saldo de lotes não individualizado (${porTipo.lotes_nao_individualizados_ids.length} lote(s))`,
+        '—',
+        fmtMoeda(0),
+        fmtMoeda(porTipo.saldo_lotes_nao_individualizado),
+        fmtMoeda(porTipo.saldo_lotes_nao_individualizado),
+        percSaldo,
+      ]);
+    }
+
+    bodyTipos.push([
+      'TOTAL GERAL',
+      fmtNum(porTipo.total_pagas),
+      fmtMoeda(porTipo.total_arrecadacao_individual),
+      fmtMoeda(porTipo.total_arrecadacao_lotes),
+      fmtMoeda(porTipo.total_arrecadacao_geral),
+      totalArrecadado > 0 ? '100.00%' : '0.00%',
+    ]);
+
+    autoTable(doc, {
+      startY: y,
+      head: [['Tipo de Inscrição', 'Pagas', 'Arrec. Individual', 'Arrec. em Lotes', 'Arrec. Total', '% Total']],
+      body: bodyTipos,
+      theme: 'grid',
+      styles: { fontSize: 6.8, cellPadding: 1.5, textColor: SLATE_DARK },
+      headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 62, fontStyle: 'bold' },
+        1: { cellWidth: 18, halign: 'right' },
+        2: { cellWidth: 28, halign: 'right' },
+        3: { cellWidth: 26, halign: 'right' },
+        4: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
+        5: { cellWidth: 20, halign: 'right' },
+      },
+      didParseCell: (dataCell) => {
+        const idx = dataCell.row.index;
+        if (idx === saldoNaoIndRowIdx) {
+          dataCell.cell.styles.fontStyle = 'bold';
+          dataCell.cell.styles.fillColor = [254, 243, 199];
+          dataCell.cell.styles.textColor = [146, 64, 14];
+        } else if (idx === bodyTipos.length - 1) {
+          dataCell.cell.styles.fontStyle = 'bold';
+          dataCell.cell.styles.fillColor = [220, 252, 231];
+          dataCell.cell.styles.textColor = [22, 101, 52];
+        }
+      },
+      margin: { left: 14, right: 14 },
+    });
+
+    const tTipos = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable;
+    y = tTipos.finalY + 3;
+
+    const difCentavos = porTipo.diferenca_centavos ?? Math.round((porTipo.total_arrecadacao_geral - totalArrecadado) * 100);
+    if (porTipo.reconciliado_em_centavos && difCentavos === 0) {
+      y = desenharNotaMetodologica(
+        doc,
+        y,
+        '* Reconciliação validada em centavos: a soma da Arrecadação por Tipo de Inscrição coincide exatamente com o Total Arrecadado do cabeçalho e do Demonstrativo Financeiro (diferença R$ 0,00).'
+      );
+    } else {
+      y = desenharNotaMetodologica(
+        doc,
+        y,
+        `* ALERTA DE RECONCILIAÇÃO: divergência detectada de ${fmtMoeda(difCentavos / 100)} entre a soma por Tipo de Inscrição (${fmtMoeda(porTipo.total_arrecadacao_geral)}) e o Total Arrecadado (${fmtMoeda(totalArrecadado)}). Nenhuma compensação artificial foi aplicada.`
+      );
+    }
+  }
+
   y = desenharNotaMetodologica(
     doc,
     y,
@@ -1199,7 +1309,7 @@ export async function gerarRelatorioExecutivoPDF(
       desenharCabecalhoOficial(doc, data, tituloPrincipal);
       y = 49;
     }
-    y = renderizarFinanceiro(doc, data, y);
+    y = renderizarFinanceiro(doc, data, y, tituloPrincipal);
 
   } else if (tipo === 'resumo') {
     y = renderizarResumoExecutivo(doc, data, y);
@@ -1215,7 +1325,7 @@ export async function gerarRelatorioExecutivoPDF(
   } else if (tipo === 'hospedagem') {
     y = renderizarHospedagem(doc, data, y);
   } else if (tipo === 'financeiro') {
-    y = renderizarFinanceiro(doc, data, y);
+    y = renderizarFinanceiro(doc, data, y, tituloPrincipal);
   }
 
   // Aplica rodapés e numeração contínua "Página X de Y"
