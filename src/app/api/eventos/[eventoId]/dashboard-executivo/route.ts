@@ -100,7 +100,7 @@ export async function GET(
           'id, nome_inscrito, cpf, tipo_inscricao, supervisao_id, campo_id, ' +
           'status_pagamento, checkin_realizado, alimentacao, refeicoes_utilizadas, refeicoes_total, ' +
           'quantidade_refeicoes_total, quantidade_refeicoes_usadas, quantidade_refeicoes_saldo, ' +
-          'ministro_snapshot, hospedagem, valor_pago, valor_final, valor_original, desconto_valor, forma_pagamento, asaas_payment_id, caixa_sessao_id, origem, lote_id, operador_id, operador_nome',
+          'ministro_snapshot, hospedagem, valor_pago, valor_final, valor_original, desconto_valor, forma_pagamento, asaas_payment_id, caixa_sessao_id, origem, lote_id, operador_id, operador_nome, created_at',
         )
         .eq('evento_id', eventoId)
         .neq('status_pagamento', 'cancelado')
@@ -452,14 +452,32 @@ export async function GET(
 
 
   // ── RESUMO FINANCEIRO OFICIAL (SERVIÇO CENTRALIZADO) ──────────────────
-  const { data: lotesEvento } = await supabase
-    .from('evento_lotes_inscricao')
-    .select('id, status_pagamento, valor_total, asaas_payment_id')
-    .eq('evento_id', eventoId);
+  const [lotesRes, autsRes, tiposPrecoRes, todosCamposRes] = await Promise.all([
+    supabase
+      .from('evento_lotes_inscricao')
+      .select('id, status_pagamento, valor_total, asaas_payment_id')
+      .eq('evento_id', eventoId),
+    supabase
+      .from('evento_desconto_autorizacoes')
+      .select('id, status, utilizado, inscricao_id, nome_inscrito, modalidade_nome, valor_original, valor_desconto, valor_final, supervisor_nome, supervisor_email, solicitante_nome, solicitante_email, deliberado_em, solicitado_em, created_at')
+      .eq('evento_id', eventoId),
+    supabase
+      .from('evento_tipos_inscricao')
+      .select('nome, valor')
+      .eq('evento_id', eventoId),
+    supabase
+      .from('campos')
+      .select('id, nome, is_campo_missionario'),
+  ]);
 
   const financeiro = calcularConsolidadoFinanceiroEvento(
     inscricoes as any,
-    (lotesEvento || []) as any
+    (lotesRes.data || []) as any,
+    {
+      autorizacoes: (autsRes.data || []) as any,
+      tiposInscricao: (tiposPrecoRes.data || []) as any,
+      campos: (todosCamposRes.data || []) as any,
+    }
   );
 
 

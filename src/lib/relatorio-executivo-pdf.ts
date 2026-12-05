@@ -5,7 +5,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { LOGO_COMIEADEPA_BASE64 } from './logos-base64';
-import type { ArrecadacaoPorTipoResumo } from '@/lib/eventos/consolidado-financeiro';
+import type { ArrecadacaoPorTipoResumo, DescontosEventoResumo } from '@/lib/eventos/consolidado-financeiro';
 
 export type TipoRelatorioExecutivo =
   | 'completo'
@@ -123,6 +123,7 @@ export interface DashboardExecutivoData {
       };
     };
     arrecadacao_por_tipo?: ArrecadacaoPorTipoResumo;
+    descontos_evento?: DescontosEventoResumo;
   };
   por_categoria: Array<{
     categoria: string;
@@ -1233,7 +1234,477 @@ function renderizarFinanceiro(
     '* Conformidade Financeira: Demonstrativo apurado a partir dos valores efetivamente pagos e comprovados nas contas oficiais e sessões de caixa do evento. Inscrições isentas de pastores jubilados, viúvas e equipes de apoio estão computadas com custo R$ 0,00.'
   );
 
+  // ── SEÇÃO INDEPENDENTE 6.2: DESCONTOS DO EVENTO ──────────────────────────
+  const descEv = data.financeiro?.descontos_evento;
+  if (descEv) {
+    y = renderizarDescontosEvento(
+      doc,
+      data,
+      descEv,
+      tituloCabecalho || 'Relatório Temático — Demonstrativo Financeiro e Arrecadação'
+    );
+  }
+
   return y + 3;
+}
+
+function desenharSubtituloSecao(doc: jsPDF, y: number, titulo: string): number {
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...NAVY_COLOR);
+  doc.text(titulo, 14, y);
+  doc.setDrawColor(...GOLD_COLOR);
+  doc.setLineWidth(0.35);
+  doc.line(14, y + 1.2, 85, y + 1.2);
+  return y + 4.5;
+}
+
+function fmtDataCurtaBelem(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('pt-BR', { timeZone: 'America/Belem' });
+}
+
+function renderizarDescontosEvento(
+  doc: jsPDF,
+  data: DashboardExecutivoData,
+  descEv: DescontosEventoResumo,
+  tituloCabecalho: string
+): number {
+  const novaPagina = () => {
+    doc.addPage();
+    desenharCabecalhoOficial(doc, data, tituloCabecalho);
+    return 49;
+  };
+
+  const garantirEspaco = (curY: number, necessario: number): number => {
+    if (curY + necessario > 272) return novaPagina();
+    return curY;
+  };
+
+  const autoTableComCabecalho = (opts: Parameters<typeof autoTable>[1]): number => {
+    autoTable(doc, {
+      rowPageBreak: 'avoid',
+      ...opts,
+      margin: { top: 49, bottom: 18, left: 14, right: 14 },
+      didDrawPage: (hookData) => {
+        if (hookData.pageNumber > 1) {
+          desenharCabecalhoOficial(doc, data, tituloCabecalho);
+        }
+      },
+    });
+    return (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 4.5;
+  };
+
+  let y = novaPagina();
+  y = desenharTituloSecao(
+    doc,
+    y,
+    '6.2 DESCONTOS DO EVENTO',
+    'Auditoria consolidada de descontos automáticos (Campos Missionários), autorizações do supervisor, isenções e reconciliação financeira.'
+  );
+
+  // ── 6.2.1 RESUMO GERAL DOS DESCONTOS ─────────────────────────────────────
+  y = desenharSubtituloSecao(doc, y, '6.2.1 Resumo Geral dos Descontos');
+  const r = descEv.resumo;
+
+  y = desenharKpiGrid(doc, y, [
+    {
+      label: 'Descontos Oficiais',
+      value: fmtMoeda(r.total_descontos_oficiais.total),
+      sub: `${fmtNum(r.total_descontos_oficiais.beneficiarios_unicos)} beneficiários únicos`,
+      highlight: true,
+    },
+    {
+      label: 'Automáticos (CM)',
+      value: fmtMoeda(r.descontos_automaticos_cm.total),
+      sub: `${fmtNum(r.descontos_automaticos_cm.beneficiarios)} benef. (${r.descontos_automaticos_cm.pagas_count} pag. / ${r.descontos_automaticos_cm.isentas_count} isent.)`,
+    },
+    {
+      label: 'Manuais (Parcial + 100%)',
+      value: fmtMoeda(r.descontos_manuais_parciais.total + r.descontos_manuais_integrais.total),
+      sub: `${fmtNum(r.descontos_manuais_parciais.beneficiarios)} parciais · ${fmtNum(r.descontos_manuais_integrais.beneficiarios)} integrais`,
+    },
+    {
+      label: 'Renúncia Financeira Total',
+      value: fmtMoeda(r.renuncia_financeira_total.total),
+      sub: `${fmtNum(r.renuncia_financeira_total.beneficiarios_unicos)} benef. (incl. isenções diretas)`,
+    },
+  ]);
+
+  const bodyResumo: string[][] = [
+    [
+      'Descontos automáticos dos Campos Missionários',
+      fmtNum(r.descontos_automaticos_cm.beneficiarios),
+      fmtMoeda(r.descontos_automaticos_cm.total),
+    ],
+    [
+      'Descontos manuais parciais (Supervisor)',
+      fmtNum(r.descontos_manuais_parciais.beneficiarios),
+      fmtMoeda(r.descontos_manuais_parciais.total),
+    ],
+    [
+      'Descontos manuais integrais — 100% (Supervisor)',
+      fmtNum(r.descontos_manuais_integrais.beneficiarios),
+      fmtMoeda(r.descontos_manuais_integrais.total),
+    ],
+    [
+      'TOTAL DE DESCONTOS OFICIALMENTE CONCEDIDOS',
+      `${fmtNum(r.total_descontos_oficiais.beneficiarios_unicos)} únicos`,
+      fmtMoeda(r.total_descontos_oficiais.total),
+    ],
+    [
+      'Isenções diretas sem autorização vinculada (em separado)',
+      fmtNum(r.isencoes_diretas_sem_autorizacao.beneficiarios),
+      fmtMoeda(r.isencoes_diretas_sem_autorizacao.total),
+    ],
+    [
+      'TOTAL DA RENÚNCIA FINANCEIRA EM CATEGORIAS PAGANTES',
+      `${fmtNum(r.renuncia_financeira_total.beneficiarios_unicos)} únicos`,
+      fmtMoeda(r.renuncia_financeira_total.total),
+    ],
+  ];
+
+  y = autoTableComCabecalho({
+    startY: y,
+    head: [['Componente de Desconto / Renúncia', 'Beneficiários', 'Valor Total']],
+    body: bodyResumo,
+    theme: 'grid',
+    styles: { fontSize: 6.8, cellPadding: 1.5, textColor: SLATE_DARK },
+    headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 112 },
+      1: { cellWidth: 32, halign: 'right' },
+      2: { cellWidth: 38, halign: 'right', fontStyle: 'bold' },
+    },
+    didParseCell: (cellData) => {
+      if (cellData.row.index === 3) {
+        cellData.cell.styles.fontStyle = 'bold';
+        cellData.cell.styles.fillColor = [241, 245, 249];
+      } else if (cellData.row.index === 5) {
+        cellData.cell.styles.fontStyle = 'bold';
+        cellData.cell.styles.fillColor = [220, 252, 231];
+        cellData.cell.styles.textColor = [22, 101, 52];
+      }
+    },
+  });
+
+  // ── 6.2.2 DESCONTOS POR TIPO DE INSCRIÇÃO ────────────────────────────────
+  if (descEv.por_tipo.length > 0) {
+    y = garantirEspaco(y, 48);
+    y = desenharSubtituloSecao(doc, y, '6.2.2 Descontos por Tipo de Inscrição');
+    const bodyPorTipo: string[][] = descEv.por_tipo.map(t => [
+      t.tipo_inscricao,
+      fmtNum(t.beneficiarios_unicos),
+      fmtMoeda(t.desconto_automatico),
+      fmtMoeda(t.manual_parcial),
+      fmtMoeda(t.manual_integral),
+      fmtMoeda(t.total_descontos),
+    ]);
+    bodyPorTipo.push([
+      'TOTAL DESCONTOS OFICIAIS',
+      fmtNum(r.total_descontos_oficiais.beneficiarios_unicos),
+      fmtMoeda(r.descontos_automaticos_cm.total),
+      fmtMoeda(r.descontos_manuais_parciais.total),
+      fmtMoeda(r.descontos_manuais_integrais.total),
+      fmtMoeda(r.total_descontos_oficiais.total),
+    ]);
+
+    y = autoTableComCabecalho({
+      startY: y,
+      head: [['Tipo de Inscrição', 'Benef. Únicos', 'Desc. Automático', 'Manual Parcial', 'Manual Integral', 'Total']],
+      body: bodyPorTipo,
+      theme: 'grid',
+      styles: { fontSize: 6.7, cellPadding: 1.4, textColor: SLATE_DARK },
+      headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 60, fontStyle: 'bold' },
+        1: { cellWidth: 20, halign: 'right' },
+        2: { cellWidth: 26, halign: 'right' },
+        3: { cellWidth: 25, halign: 'right' },
+        4: { cellWidth: 25, halign: 'right' },
+        5: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
+      },
+      didParseCell: (cellData) => {
+        if (cellData.row.index === bodyPorTipo.length - 1) {
+          cellData.cell.styles.fontStyle = 'bold';
+          cellData.cell.styles.fillColor = [220, 252, 231];
+          cellData.cell.styles.textColor = [22, 101, 52];
+        }
+      },
+    });
+  }
+
+  // ── 6.2.4 DESCONTOS POR SUPERVISOR & 6.2.5 CONTROLE DE AUTORIZAÇÕES ─────
+  // (Mantém sequência numérica estrita: 6.2.3 -> 6.2.4 -> 6.2.5 -> 6.2.6 -> 6.2.7)
+
+  // ── 6.2.3 DESCONTOS POR CAMPO MISSIONÁRIO ────────────────────────────────
+  if (descEv.por_campo_missionario.length > 0) {
+    y = garantirEspaco(y, 45);
+    y = desenharSubtituloSecao(doc, y, `6.2.3 Descontos por Campo Missionário (${descEv.por_campo_missionario.length} campos)`);
+    const bodyCm: string[][] = descEv.por_campo_missionario.map(c => [
+      c.campo_nome,
+      fmtNum(c.beneficiarios_unicos),
+      fmtMoeda(c.valor_bruto),
+      fmtMoeda(c.desconto_automatico),
+      fmtMoeda(c.valor_apos_desconto),
+    ]);
+    const totBrutoCm = descEv.por_campo_missionario.reduce((s, c) => s + c.valor_bruto, 0);
+    const totAposCm = descEv.por_campo_missionario.reduce((s, c) => s + c.valor_apos_desconto, 0);
+    bodyCm.push([
+      'TOTAL CAMPOS MISSIONÁRIOS',
+      fmtNum(r.descontos_automaticos_cm.beneficiarios),
+      fmtMoeda(totBrutoCm),
+      fmtMoeda(r.descontos_automaticos_cm.total),
+      fmtMoeda(totAposCm),
+    ]);
+
+    y = autoTableComCabecalho({
+      startY: y,
+      head: [['Campo Missionário', 'Beneficiários', 'Valor Bruto', 'Desc. Automático', 'Valor Após Desconto']],
+      body: bodyCm,
+      theme: 'grid',
+      styles: { fontSize: 6.4, cellPadding: 1.2, textColor: SLATE_DARK },
+      headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 74 },
+        1: { cellWidth: 22, halign: 'right' },
+        2: { cellWidth: 28, halign: 'right' },
+        3: { cellWidth: 29, halign: 'right', fontStyle: 'bold' },
+        4: { cellWidth: 29, halign: 'right' },
+      },
+      didParseCell: (cellData) => {
+        if (cellData.row.index === bodyCm.length - 1) {
+          cellData.cell.styles.fontStyle = 'bold';
+          cellData.cell.styles.fillColor = [220, 252, 231];
+          cellData.cell.styles.textColor = [22, 101, 52];
+        }
+      },
+    });
+  }
+
+  // ── 6.2.4 DESCONTOS POR SUPERVISOR ───────────────────────────────────────
+  if (descEv.por_supervisor.length > 0) {
+    y = garantirEspaco(y, 40);
+    y = desenharSubtituloSecao(doc, y, '6.2.4 Descontos por Supervisor');
+    const bodySup: string[][] = descEv.por_supervisor.map(s => [
+      s.supervisor,
+      fmtNum(s.utilizados),
+      `${fmtNum(s.parciais_count)} (${fmtMoeda(s.parciais_total)})`,
+      `${fmtNum(s.integrais_count)} (${fmtMoeda(s.integrais_total)})`,
+      fmtMoeda(s.total),
+    ]);
+    bodySup.push([
+      'TOTAL SUPERVISORES (UTILIZADOS)',
+      fmtNum(descEv.controle_autorizacoes.utilizadas.count),
+      `${fmtNum(r.descontos_manuais_parciais.beneficiarios)} (${fmtMoeda(r.descontos_manuais_parciais.total)})`,
+      `${fmtNum(r.descontos_manuais_integrais.beneficiarios)} (${fmtMoeda(r.descontos_manuais_integrais.total)})`,
+      fmtMoeda(r.descontos_manuais_parciais.total + r.descontos_manuais_integrais.total),
+    ]);
+
+    y = autoTableComCabecalho({
+      startY: y,
+      head: [['Supervisor Responsável', 'Concessões', 'Descontos Parciais', 'Descontos Integrais (100%)', 'Total Concedido']],
+      body: bodySup,
+      theme: 'grid',
+      styles: { fontSize: 6.7, cellPadding: 1.4, textColor: SLATE_DARK },
+      headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 62, fontStyle: 'bold' },
+        1: { cellWidth: 22, halign: 'right' },
+        2: { cellWidth: 34, halign: 'right' },
+        3: { cellWidth: 36, halign: 'right' },
+        4: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
+      },
+      didParseCell: (cellData) => {
+        if (cellData.row.index === bodySup.length - 1) {
+          cellData.cell.styles.fontStyle = 'bold';
+          cellData.cell.styles.fillColor = [220, 252, 231];
+          cellData.cell.styles.textColor = [22, 101, 52];
+        }
+      },
+    });
+  }
+
+  // ── 6.2.5 CONTROLE DE AUTORIZAÇÕES ───────────────────────────────────────
+  y = garantirEspaco(y, 42);
+  y = desenharSubtituloSecao(doc, y, '6.2.5 Controle de Autorizações');
+  const ca = descEv.controle_autorizacoes;
+  const bodyCtrl: string[][] = [
+    ['Utilizadas (efetivadas nas inscrições)', fmtNum(ca.utilizadas.count), fmtMoeda(ca.utilizadas.total)],
+    ['Autorizadas e não utilizadas (sem impacto financeiro)', fmtNum(ca.nao_utilizadas.count), fmtMoeda(ca.nao_utilizadas.total)],
+    ['Canceladas', fmtNum(ca.canceladas.count), fmtMoeda(ca.canceladas.total)],
+    ['Negadas', fmtNum(ca.negadas.count), fmtMoeda(ca.negadas.total)],
+  ];
+  if (ca.pendentes.count > 0) {
+    bodyCtrl.push(['Pendentes de deliberação', fmtNum(ca.pendentes.count), fmtMoeda(ca.pendentes.total)]);
+  }
+  bodyCtrl.push(['TOTAL DE SOLICITAÇÕES REGISTRADAS', fmtNum(ca.total_solicitacoes), '—']);
+
+  y = autoTableComCabecalho({
+    startY: y,
+    head: [['Situação da Autorização', 'Quantidade', 'Valor de Desconto']],
+    body: bodyCtrl,
+    theme: 'grid',
+    styles: { fontSize: 6.7, cellPadding: 1.4, textColor: SLATE_DARK },
+    headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 112 },
+      1: { cellWidth: 32, halign: 'right' },
+      2: { cellWidth: 38, halign: 'right' },
+    },
+    didParseCell: (cellData) => {
+      if (cellData.row.index === 0) {
+        cellData.cell.styles.fontStyle = 'bold';
+      } else if (cellData.row.index === bodyCtrl.length - 1) {
+        cellData.cell.styles.fontStyle = 'bold';
+        cellData.cell.styles.fillColor = [241, 245, 249];
+      }
+    },
+  });
+
+  // ── 6.2.6 ISENÇÕES ───────────────────────────────────────────────────────
+  y = garantirEspaco(y, 46);
+  y = desenharSubtituloSecao(doc, y, '6.2.6 Isenções');
+  const is = descEv.isencoes;
+  const bodyIsResumo: string[][] = [
+    ['Isenções institucionais regulamentares (Jubilados / Viúvas / Esposas de Jubilados)', fmtNum(is.institucionais), fmtMoeda(0)],
+    ['Equipe de Apoio (isenção operacional)', fmtNum(is.equipe_apoio), fmtMoeda(0)],
+    ['Descontos integrais (100%) autorizados pelo supervisor', fmtNum(is.descontos_integrais_autorizados.count), fmtMoeda(is.descontos_integrais_autorizados.total)],
+    ['Isenções diretas sem autorização vinculada', fmtNum(is.diretas_sem_autorizacao.count), fmtMoeda(is.diretas_sem_autorizacao.total)],
+    ['TOTAL DE INSCRIÇÕES ISENTAS', fmtNum(is.total_isencoes), fmtMoeda(is.descontos_integrais_autorizados.total + is.diretas_sem_autorizacao.total)],
+  ];
+
+  y = autoTableComCabecalho({
+    startY: y,
+    head: [['Classificação das Isenções', 'Quantidade', 'Valor Dispensado']],
+    body: bodyIsResumo,
+    theme: 'grid',
+    styles: { fontSize: 6.7, cellPadding: 1.4, textColor: SLATE_DARK },
+    headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 112 },
+      1: { cellWidth: 32, halign: 'right' },
+      2: { cellWidth: 38, halign: 'right', fontStyle: 'bold' },
+    },
+    didParseCell: (cellData) => {
+      if (cellData.row.index === bodyIsResumo.length - 1) {
+        cellData.cell.styles.fontStyle = 'bold';
+        cellData.cell.styles.fillColor = [241, 245, 249];
+      }
+    },
+  });
+
+  if (is.diretas_sem_autorizacao.itens.length > 0) {
+    y = garantirEspaco(y, 42);
+    y = desenharSubtituloSecao(
+      doc,
+      y,
+      `Relação Nominal — Isenções Diretas sem Autorização Vinculada (${is.diretas_sem_autorizacao.count})`
+    );
+    const bodyNom: string[][] = is.diretas_sem_autorizacao.itens.map((it, idx) => [
+      String(idx + 1),
+      it.nome_inscrito,
+      it.categoria,
+      it.operador,
+      fmtDataCurtaBelem(it.data),
+      fmtMoeda(it.valor_original),
+    ]);
+    bodyNom.push([
+      '',
+      'TOTAL ISENÇÕES DIRETAS SEM AUTORIZAÇÃO VINCULADA',
+      '',
+      '',
+      '',
+      fmtMoeda(is.diretas_sem_autorizacao.total),
+    ]);
+
+    y = autoTableComCabecalho({
+      startY: y,
+      head: [['#', 'Beneficiário', 'Categoria', 'Operador', 'Data', 'Valor Original']],
+      body: bodyNom,
+      theme: 'grid',
+      styles: { fontSize: 6.2, cellPadding: 1.2, textColor: SLATE_DARK },
+      headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'right' },
+        1: { cellWidth: 50 },
+        2: { cellWidth: 44 },
+        3: { cellWidth: 38 },
+        4: { cellWidth: 18, halign: 'center' },
+        5: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
+      },
+      didParseCell: (cellData) => {
+        if (cellData.row.index === bodyNom.length - 1) {
+          cellData.cell.styles.fontStyle = 'bold';
+          cellData.cell.styles.fillColor = [254, 243, 199];
+          cellData.cell.styles.textColor = [146, 64, 14];
+        }
+      },
+    });
+
+    y = garantirEspaco(y, 14);
+    y = desenharNotaMetodologica(
+      doc,
+      y,
+      '* Nota Informativa: A relação acima discrimina registros efetivados como isentos em categorias pagantes sem registro vinculado em evento_desconto_autorizacoes (majoritariamente anteriores à ativação obrigatória do fluxo de autorizações), apresentada para fins de transparência e rastreabilidade contábil, sem presunção de irregularidade.'
+    );
+  }
+
+  // ── 6.2.7 RECONCILIAÇÃO FINANCEIRA (INSCRIÇÕES PAGAS) ────────────────────
+  y = garantirEspaco(y, 52);
+  y = desenharSubtituloSecao(doc, y, '6.2.7 Reconciliação Financeira (Inscrições Pagas)');
+  const rec = descEv.reconciliacao_pagas;
+  const bodyRec: string[][] = [
+    [`Valor bruto de tabela das inscrições pagas (${fmtNum(rec.pagas)} inscrições)`, fmtMoeda(rec.valor_bruto_pagas)],
+    ['(-) Descontos automáticos dos Campos Missionários (inscrições pagas)', `- ${fmtMoeda(rec.descontos_automaticos_pagas)}`],
+    ['(-) Descontos manuais parciais autorizados (inscrições pagas)', `- ${fmtMoeda(rec.descontos_manuais_parciais)}`],
+    ['(-) Outras diferenças financeiras (pagamentos parciais / parcelamentos)', `- ${fmtMoeda(rec.outras_diferencas_financeiras)}`],
+    ['(=) ARRECADAÇÃO LÍQUIDA CONSOLIDADA (PAGAS)', fmtMoeda(rec.arrecadacao_liquida)],
+  ];
+
+  y = autoTableComCabecalho({
+    startY: y,
+    head: [['Componente de Reconciliação Contábil', 'Valor']],
+    body: bodyRec,
+    theme: 'grid',
+    styles: { fontSize: 6.9, cellPadding: 1.5, textColor: SLATE_DARK },
+    headStyles: { fillColor: NAVY_COLOR, textColor: [255, 255, 255], fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 136 },
+      1: { cellWidth: 46, halign: 'right', fontStyle: 'bold' },
+    },
+    didParseCell: (cellData) => {
+      if (cellData.row.index === bodyRec.length - 1) {
+        cellData.cell.styles.fontStyle = 'bold';
+        cellData.cell.styles.fillColor = [220, 252, 231];
+        cellData.cell.styles.textColor = [22, 101, 52];
+      }
+    },
+  });
+
+  y = garantirEspaco(y, 16);
+  if (rec.reconciliado_em_centavos && rec.diferenca_centavos === 0) {
+    y = desenharNotaMetodologica(
+      doc,
+      y,
+      '* Reconciliação validada em centavos: Valor Bruto (-) Descontos Automáticos Pagas (-) Descontos Manuais Parciais (-) Outras Diferenças Financeiras = Arrecadação Líquida Consolidada (diferença R$ 0,00). Descontos integrais 100% e isenções diretas não são subtraídos novamente da arrecadação líquida.'
+    );
+  } else {
+    y = desenharNotaMetodologica(
+      doc,
+      y,
+      `* ALERTA DE RECONCILIAÇÃO: divergência detectada de ${fmtMoeda(rec.diferenca_centavos / 100)} na reconciliação das inscrições pagas. Nenhuma compensação artificial foi aplicada.`
+    );
+  }
+
+  if (descEv.alertas.length > 0) {
+    y = garantirEspaco(y, 12);
+    y = desenharNotaMetodologica(doc, y, `* Alertas de Auditoria: ${descEv.alertas.join(' | ')}`);
+  }
+
+  return y;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
