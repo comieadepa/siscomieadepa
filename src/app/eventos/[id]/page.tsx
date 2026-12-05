@@ -30,7 +30,7 @@ import ModalConciliacaoAsaas from './ModalConciliacaoAsaas';
 import ModalDetalhesLote from './ModalDetalhesLote';
 import GerenciadorLocaisCheckin from './GerenciadorLocaisCheckin';
 import { RelatorioPresencasPlenaria, RelatorioConsumoRestaurante } from './RelatoriosLocais';
-import { calcularConsolidadoFinanceiroEvento, type LoteConsolidadoInput } from '@/lib/eventos/consolidado-financeiro';
+import { type LoteConsolidadoInput } from '@/lib/eventos/consolidado-financeiro';
 import { calcularValorFinanceiroInscricao, formatarValorUI, identificarResponsavelFinanceiro } from '@/lib/eventos/financeiro-lote-utils';
 import { matchCpf, getCpfSearchVariants } from '@/lib/cpf';
 import type { QuorumMinisterialUnificadoResult } from '@/lib/ago-quorum-unificado';
@@ -279,6 +279,8 @@ export default function GerenciarEventoPage() {
   const [evento,     setEvento]     = useState<Evento | null>(null);
   const [inscricoes, setInscricoes] = useState<Inscricao[]>([]);
   const [lotesEvento, setLotesEvento] = useState<LoteConsolidadoInput[]>([]);
+  const [arrecadadoServidor, setArrecadadoServidor] = useState<number | null>(null);
+  const [arrecadadoStatus, setArrecadadoStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [quorumMinisterial, setQuorumMinisterial] = useState<QuorumMinisterialUnificadoResult | null>(null);
   const [equipe,     setEquipe]     = useState<Equipe[]>([]);
   const [supervisoes, setSupervisoes] = useState<Supervisao[]>([]);
@@ -555,6 +557,23 @@ export default function GerenciarEventoPage() {
 
     setInscricoes(enriched);
     setLotesEvento(Object.values(lotesMap) as LoteConsolidadoInput[]);
+    setArrecadadoStatus('loading');
+    try {
+      const resDash = await fetch(`/api/eventos/${id}/dashboard-executivo`, { cache: 'no-store' });
+      if (resDash.ok) {
+        const jsonDash = await resDash.json();
+        if (typeof jsonDash?.financeiro?.total_arrecadado === 'number') {
+          setArrecadadoServidor(jsonDash.financeiro.total_arrecadado);
+          setArrecadadoStatus('ready');
+        } else {
+          setArrecadadoStatus('error');
+        }
+      } else {
+        setArrecadadoStatus('error');
+      }
+    } catch {
+      setArrecadadoStatus('error');
+    }
     setLoadingInsc(false);
   }, [id, supabase]);
 
@@ -707,11 +726,11 @@ export default function GerenciarEventoPage() {
       pagos:        pagos.length,
       pendentes:    pend.length,
       isentos:      isentos.length,
-      arrecadado:   calcularConsolidadoFinanceiroEvento(inscricoes, lotesEvento).total_arrecadado,
+      arrecadado:   arrecadadoServidor ?? 0,
       checkins:     inscricoes.filter(i => i.checkin_realizado).length,
       etiquetas:    inscricoes.filter(i => i.etiqueta_impressa).length,
     };
-  }, [inscricoes, lotesEvento]);
+  }, [inscricoes, lotesEvento, arrecadadoServidor]);
 
   const nomeSup = (sid: string | null) => supervisoes.find(s => s.id === sid)?.nome ?? '-';
   const nomeCampo = (cid: string | null) => campos.find(c => c.id === cid)?.nome ?? '-';
@@ -897,7 +916,7 @@ export default function GerenciarEventoPage() {
                 { label: 'Isentos',    value: stats.isentos,             icon: '🎟️', color: 'text-blue-600',    bgIcon: 'bg-blue-100',      show: perfil.podeVerFinanceiro },
                 { label: 'Check-ins',  value: stats.checkins,            icon: '✅', color: 'text-purple-700',  bgIcon: 'bg-purple-100',    show: true },
                 { label: 'Etiquetas',  value: stats.etiquetas,           icon: '🏷️', color: 'text-gray-600',    bgIcon: 'bg-gray-100',      show: true },
-                { label: 'Arrecadado', value: fmtMoeda(stats.arrecadado),icon: '💰', color: 'text-[#D9A520]',   bgIcon: 'bg-amber-100',     show: perfil.podeVerFinanceiro },
+                { label: 'Arrecadado', value: arrecadadoStatus === 'loading' ? 'Calculando...' : arrecadadoStatus === 'error' ? 'Indisponível' : fmtMoeda(arrecadadoServidor ?? 0), icon: '💰', color: 'text-[#D9A520]', bgIcon: 'bg-amber-100', show: perfil.podeVerFinanceiro },
               ].filter(s => s.show).map(s => (
                 <div key={s.label} className="flex items-center gap-3 px-4 py-3 border-b border-gray-100 lg:border-b-0">
                   <div className={`w-8 h-8 rounded-lg ${s.bgIcon} flex items-center justify-center text-sm flex-shrink-0`}>{s.icon}</div>
